@@ -1,15 +1,26 @@
 package com.infinitealarm.app.engine
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.infinitealarm.app.MainActivity
+import com.infinitealarm.app.R
 import com.infinitealarm.app.data.AlarmDao
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.ExceptDateDao
 import com.infinitealarm.app.data.UniversalSnoozeState
+import com.infinitealarm.app.ui.formatTime
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -75,7 +86,7 @@ class AlarmScheduler(
         vibrate: Boolean,
         snoozeMinutes: Int = DEFAULT_SNOOZE_MINUTES
     ): Long? {
-        val normalizedLabel = label.trim().ifEmpty { "Alarm" }
+        val normalizedLabel = label.trim()
         val snoozeTriggerMillis = System.currentTimeMillis() + snoozeMinutes * 60_000L
         val state = UniversalSnoozeState(
             triggerMillis = snoozeTriggerMillis,
@@ -101,6 +112,11 @@ class AlarmScheduler(
         val snoozePendingIntent = buildSnoozePendingIntent(state = null)
         alarmManager.cancel(snoozePendingIntent)
         snoozePendingIntent.cancel()
+        cancelSnoozeNotification()
+    }
+
+    fun cancelSnoozeNotification() {
+        NotificationManagerCompat.from(context).cancel(SNOOZE_NOTIFICATION_ID)
     }
 
     private fun registerUniversalSnoozeSlot(state: UniversalSnoozeState): Long? {
@@ -114,10 +130,64 @@ class AlarmScheduler(
                 AlarmManager.AlarmClockInfo(state.triggerMillis, showIntent),
                 snoozePendingIntent
             )
+            postSnoozeCountdownNotification(state)
             state.triggerMillis
         } catch (_: SecurityException) {
             null
         }
+    }
+
+    private fun ensureSnoozeNotificationChannel() {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(SNOOZE_CHANNEL_ID) != null) return
+
+        val channel = NotificationChannel(
+            SNOOZE_CHANNEL_ID,
+            "Snoozed Alarm",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Live countdown while an alarm is snoozed"
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postSnoozeCountdownNotification(state: UniversalSnoozeState) {
+        if (!hasPostNotificationsPermission()) return
+
+        ensureSnoozeNotificationChannel()
+
+        val title = if (state.label.isNotBlank()) "Snoozed: ${state.label}" else "Alarm snoozed"
+        val notification = NotificationCompat.Builder(context, SNOOZE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setContentText("Rings at ${formatTime(context, state.triggerMillis)}")
+            .setWhen(state.triggerMillis)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(buildShowIntent())
+            .addAction(0, "Dismiss", buildCancelSnoozePendingIntent())
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(SNOOZE_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun hasPostNotificationsPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun canScheduleExactAlarms(): Boolean =
@@ -159,6 +229,18 @@ class AlarmScheduler(
         )
     }
 
+    private fun buildCancelSnoozePendingIntent(): PendingIntent {
+        val cancelIntent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_CANCEL_SNOOZE
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_CANCEL_SNOOZE,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun buildShowIntent(): PendingIntent {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
@@ -177,6 +259,10 @@ class AlarmScheduler(
         const val MAIN_REQUEST_CODE = 1001
         const val SNOOZE_REQUEST_CODE = 1002
         const val DEFAULT_SNOOZE_MINUTES = 5
+        const val SNOOZE_CHANNEL_ID = "infinite_alarm_snooze_v1"
+        const val SNOOZE_NOTIFICATION_ID = 2002
+
         private const val REQUEST_CODE_SHOW = 1003
+        private const val REQUEST_CODE_CANCEL_SNOOZE = 1004
     }
 }

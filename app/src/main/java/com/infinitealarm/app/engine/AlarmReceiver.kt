@@ -23,6 +23,7 @@ class AlarmReceiver : BroadcastReceiver() {
             try {
                 when (action) {
                     ACTION_ALARM_TRIGGER -> handleAlarmTrigger(context, intent)
+                    ACTION_CANCEL_SNOOZE -> app.container.alarmScheduler.cancelUniversalSnooze()
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_LOCKED_BOOT_COMPLETED,
                     Intent.ACTION_TIME_CHANGED,
@@ -59,6 +60,7 @@ class AlarmReceiver : BroadcastReceiver() {
             if (intent.getBooleanExtra(EXTRA_IS_SNOOZE, false)) {
                 val savedSnooze = container.alarmPreferences.getUniversalSnooze()
                 container.alarmPreferences.clearUniversalSnooze()
+                container.alarmScheduler.cancelSnoozeNotification()
 
                 val label = savedSnooze?.label?.takeIf { it.isNotBlank() }
                     ?: intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() }
@@ -185,6 +187,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_ALARM_TRIGGER = "com.infinitealarm.app.action.ALARM_TRIGGER"
+        const val ACTION_CANCEL_SNOOZE = "com.infinitealarm.app.action.CANCEL_SNOOZE"
         const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
         const val EXTRA_ALARM_IDS = "extra_alarm_ids"
         const val EXTRA_IS_SNOOZE = "extra_is_snooze"

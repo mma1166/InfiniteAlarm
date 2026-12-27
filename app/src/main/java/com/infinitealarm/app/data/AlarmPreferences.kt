@@ -71,7 +71,7 @@ class AlarmPreferences(context: Context) {
         if (triggerMillis <= 0L) return null
         return UniversalSnoozeState(
             triggerMillis = triggerMillis,
-            label = prefs.getString(KEY_SNOOZE_LABEL, null)?.ifBlank { "Alarm" } ?: "Alarm",
+            label = prefs.getString(KEY_SNOOZE_LABEL, null)?.trim().orEmpty(),
             ringtoneUri = prefs.getString(KEY_SNOOZE_RINGTONE_URI, null)?.takeIf { it.isNotBlank() },
             vibrate = prefs.getBoolean(KEY_SNOOZE_VIBRATE, true)
         )

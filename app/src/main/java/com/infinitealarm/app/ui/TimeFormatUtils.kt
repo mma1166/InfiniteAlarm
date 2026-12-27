@@ -55,6 +55,9 @@ fun formatTime(context: Context, hour: Int, minute: Int): String =
 fun formatTime(context: Context, time: LocalTime): String =
     formatTime(time, isSystem24Hour(context))
 
+fun formatTime(context: Context, triggerMillis: Long): String =
+    formatTriggerTimeOnly(triggerMillis, isSystem24Hour(context))
+
 fun formatTriggerDateTime(triggerMillis: Long, is24Hour: Boolean): String {
     val zdt = Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault())
     val timePattern = if (is24Hour) "HH:mm" else "h:mm a"
