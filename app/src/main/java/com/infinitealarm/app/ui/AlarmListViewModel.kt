@@ -41,11 +41,12 @@ class AlarmListViewModel(
     private val selectedGroupFlow = MutableStateFlow<String?>(null)
     private val selectionModeFlow = MutableStateFlow(false)
     private val selectedIdsFlow = MutableStateFlow<Set<Long>>(emptySet())
+    private val refreshTriggerFlow = MutableStateFlow(0L)
     private val allAlarmsCache = MutableStateFlow<List<AlarmEntity>>(emptyList())
 
-    private val tickerFlow: Flow<Long> = flow {
+    private val tickerFlow: Flow<Unit> = flow {
         while (true) {
-            emit(System.currentTimeMillis())
+            emit(Unit)
             delay(15_000L)
         }
     }
@@ -54,20 +55,23 @@ class AlarmListViewModel(
         val selectedGroup: String?,
         val isSelectionMode: Boolean,
         val selectedIds: Set<Long>,
-        val nowMillis: Long
+        val refreshCount: Long,
+        val tick: Unit
     )
 
     private val filterSelectionFlow = combine(
         selectedGroupFlow,
         selectionModeFlow,
         selectedIdsFlow,
+        refreshTriggerFlow,
         tickerFlow
-    ) { group, selectionMode, selectedIds, nowMillis ->
+    ) { group, selectionMode, selectedIds, refreshCount, tick ->
         FilterSelectionState(
             selectedGroup = group,
             isSelectionMode = selectionMode,
             selectedIds = selectedIds,
-            nowMillis = nowMillis
+            refreshCount = refreshCount,
+            tick = tick
         )
     }
 
@@ -77,7 +81,7 @@ class AlarmListViewModel(
         repository.observeAllExceptDates(),
         alarmPreferences.observeUniversalSnooze(),
         filterSelectionFlow
-    ) { allAlarms, groups, allExceptDates, universalSnooze, state ->
+    ) { allAlarms, groups, allExceptDates, _, state ->
         allAlarmsCache.value = allAlarms
 
         val activeGroup = state.selectedGroup?.takeIf { it in groups }
@@ -96,7 +100,7 @@ class AlarmListViewModel(
             alarms = allAlarms,
             allExceptDates = allExceptDates,
             now = now
-        )
+        )?.takeIf { it.triggerMillis > nowMillis }
         val regularTriggerMillis = nextBatch?.triggerMillis
         val regularLabels = if (nextBatch != null) {
             val alarmMap = allAlarms.associateBy { it.id }
@@ -108,7 +112,8 @@ class AlarmListViewModel(
             emptyList()
         }
 
-        val activeSnooze = universalSnooze?.takeIf { it.triggerMillis > nowMillis }
+        val activeSnooze = alarmPreferences.getUniversalSnooze()
+            ?.takeIf { it.triggerMillis > nowMillis }
         val isSnoozeNext = activeSnooze != null &&
             (regularTriggerMillis == null || activeSnooze.triggerMillis <= regularTriggerMillis)
 
@@ -126,13 +131,17 @@ class AlarmListViewModel(
             nextTriggerMillis = effectiveNextMillis,
             nextTriggerLabels = effectiveNextLabels,
             isNextTriggerSnooze = isSnoozeNext,
-            nowMillis = state.nowMillis
+            nowMillis = nowMillis
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AlarmListUiState()
     )
+
+    fun refreshNow() {
+        refreshTriggerFlow.update { it + 1L }
+    }
 
     fun selectGroupFilter(group: String?) {
         selectedGroupFlow.value = group

@@ -53,7 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.engine.DayOfWeekMask
 
@@ -75,7 +79,19 @@ fun AlarmListScreen(
     onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val permissionStatus = rememberPermissionStatus()
     val is24Hour = rememberIs24HourFormat()
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -680,15 +696,15 @@ internal fun formatRepeatDays(mask: Int): String = when (mask) {
     }.joinToString(", ")
 }
 
-private fun formatCountdown(deltaMillis: Long): String {
-    if (deltaMillis <= 60_000L) return "less than 1 min"
-    val totalMinutes = (deltaMillis + 59_999L) / 60_000L
+internal fun formatCountdown(deltaMillis: Long): String {
+    if (deltaMillis < 60_000L) return "< 1m"
+    val totalMinutes = deltaMillis / 60_000L
     val days = totalMinutes / (24 * 60)
     val hours = (totalMinutes % (24 * 60)) / 60
     val minutes = totalMinutes % 60
-    return buildString {
-        if (days > 0) append("${days}d ")
-        if (hours > 0 || days > 0) append("${hours}h ")
-        append("${minutes}m")
-    }.trim()
+    return when {
+        days > 0 -> "${days}d ${hours}h ${minutes}m"
+        hours > 0 -> "${hours}h ${minutes}m"
+        else -> "${minutes}m"
+    }
 }
