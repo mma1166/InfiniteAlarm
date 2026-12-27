@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -90,6 +91,7 @@ fun BulkGeneratorSheet(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val is24Hour = rememberIs24HourFormat()
     val existingGroups by repository.observeDistinctGroups().collectAsState(initial = emptyList())
 
     var fromTime by remember { mutableStateOf(LocalTime.of(7, 0)) }
@@ -143,12 +145,14 @@ fun BulkGeneratorSheet(
                 TimeSelectorCard(
                     title = "From",
                     time = fromTime,
+                    is24Hour = is24Hour,
                     onClick = { showFromPicker = true },
                     modifier = Modifier.weight(1f)
                 )
                 TimeSelectorCard(
                     title = "To",
                     time = toTime,
+                    is24Hour = is24Hour,
                     onClick = { showToPicker = true },
                     modifier = Modifier.weight(1f)
                 )
@@ -224,10 +228,10 @@ fun BulkGeneratorSheet(
                     }
                     if (previewTimes.isNotEmpty()) {
                         val previewSummary = if (previewTimes.size <= 5) {
-                            previewTimes.joinToString(", ") { formatAlarmTime(it.hour, it.minute) }
+                            previewTimes.joinToString(", ") { formatTime(it, is24Hour) }
                         } else {
-                            val head = previewTimes.take(4).joinToString(", ") { formatAlarmTime(it.hour, it.minute) }
-                            val tail = formatAlarmTime(previewTimes.last().hour, previewTimes.last().minute)
+                            val head = previewTimes.take(4).joinToString(", ") { formatTime(it, is24Hour) }
+                            val tail = formatTime(previewTimes.last(), is24Hour)
                             "$head … $tail"
                         }
                         Text(
@@ -364,6 +368,7 @@ fun BulkGeneratorSheet(
 private fun TimeSelectorCard(
     title: String,
     time: LocalTime,
+    is24Hour: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -394,7 +399,7 @@ private fun TimeSelectorCard(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = formatAlarmTime(time.hour, time.minute),
+                text = formatTime(time, is24Hour),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -410,10 +415,11 @@ internal fun TimePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (LocalTime) -> Unit
 ) {
+    val context = LocalContext.current
     val pickerState = rememberTimePickerState(
         initialHour = initialTime.hour,
         initialMinute = initialTime.minute,
-        is24Hour = true
+        is24Hour = isSystem24Hour(context)
     )
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -96,6 +96,7 @@ fun AlarmEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val is24Hour = rememberIs24HourFormat()
     val scope = rememberCoroutineScope()
     val isEditMode = alarmId > 0L
 
@@ -283,7 +284,7 @@ fun AlarmEditorScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         )
                         Text(
-                            text = formatAlarmTime(selectedTime.hour, selectedTime.minute),
+                            text = formatTime(selectedTime, is24Hour),
                             style = MaterialTheme.typography.displayMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer

@@ -65,11 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.engine.NextTriggerCalculator
-import java.time.Instant
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +77,7 @@ fun AlarmListScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val permissionStatus = rememberPermissionStatus()
+    val is24Hour = rememberIs24HourFormat()
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showGroupSelectMenu by remember { mutableStateOf(false) }
 
@@ -240,6 +236,7 @@ fun AlarmListScreen(
                 nextTriggerMillis = uiState.nextTriggerMillis,
                 nextTriggerLabels = uiState.nextTriggerLabels,
                 nowMillis = uiState.nowMillis,
+                is24Hour = is24Hour,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -294,6 +291,7 @@ fun AlarmListScreen(
                             isSelectionMode = uiState.isSelectionMode,
                             isSelected = isSelected,
                             nowMillis = uiState.nowMillis,
+                            is24Hour = is24Hour,
                             onClick = {
                                 if (uiState.isSelectionMode) {
                                     viewModel.toggleAlarmSelection(alarm.id)
@@ -396,6 +394,7 @@ private fun NextAlarmCountdownBanner(
     nextTriggerMillis: Long?,
     nextTriggerLabels: List<String>,
     nowMillis: Long,
+    is24Hour: Boolean,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -429,7 +428,7 @@ private fun NextAlarmCountdownBanner(
             Column(modifier = Modifier.weight(1f)) {
                 if (nextTriggerMillis != null) {
                     val countdown = formatCountdown(nextTriggerMillis - nowMillis)
-                    val formattedTarget = formatTriggerDateTime(nextTriggerMillis)
+                    val formattedTarget = formatTriggerDateTime(nextTriggerMillis, is24Hour)
                     Text(
                         text = "Next alarm in $countdown",
                         style = MaterialTheme.typography.titleMedium,
@@ -473,6 +472,7 @@ private fun AlarmItemCard(
     isSelectionMode: Boolean,
     isSelected: Boolean,
     nowMillis: Long,
+    is24Hour: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit
@@ -503,7 +503,7 @@ private fun AlarmItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = formatAlarmTime(alarm.hour, alarm.minute),
+                        text = formatTime(alarm.hour, alarm.minute, is24Hour),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = textAlpha)
@@ -541,7 +541,7 @@ private fun AlarmItemCard(
                     if (alarm.autoDeleteAfterRing) add("Auto-delete")
                     val snoozeUntil = alarm.snoozeUntilMillis
                     if (snoozeUntil != null && snoozeUntil > nowMillis) {
-                        add("Snoozed until ${formatTriggerTimeOnly(snoozeUntil)}")
+                        add("Snoozed until ${formatTriggerTimeOnly(snoozeUntil, is24Hour)}")
                     }
                 }
                 Text(
@@ -667,9 +667,6 @@ private fun EmptyAlarmsState(
     }
 }
 
-internal fun formatAlarmTime(hour: Int, minute: Int): String =
-    LocalTime.of(hour, minute).format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()))
-
 internal fun formatRepeatDays(mask: Int): String = when (mask) {
     0 -> "One-time"
     NextTriggerCalculator.EVERY_DAY_MASK -> "Every day"
@@ -697,15 +694,4 @@ private fun formatCountdown(deltaMillis: Long): String {
         if (hours > 0 || days > 0) append("${hours}h ")
         append("${minutes}m")
     }.trim()
-}
-
-private fun formatTriggerDateTime(triggerMillis: Long): String {
-    val zdt = Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault())
-    val formatter = DateTimeFormatter.ofPattern("EEE, MMM d • HH:mm", Locale.getDefault())
-    return zdt.format(formatter)
-}
-
-private fun formatTriggerTimeOnly(triggerMillis: Long): String {
-    val zdt = Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault())
-    return zdt.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()))
 }

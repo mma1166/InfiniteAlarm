@@ -21,11 +21,13 @@ import androidx.core.app.NotificationCompat
 import com.infinitealarm.app.InfiniteAlarmApp
 import com.infinitealarm.app.R
 import com.infinitealarm.app.ui.AlarmRingActivity
+import com.infinitealarm.app.ui.formatTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 
 class AlarmRingService : Service() {
 
@@ -158,10 +160,12 @@ class AlarmRingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val currentTime = formatTime(this, LocalTime.now())
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(label)
-            .setContentText("Alarm is ringing")
+            .setContentText("Alarm is ringing • $currentTime")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

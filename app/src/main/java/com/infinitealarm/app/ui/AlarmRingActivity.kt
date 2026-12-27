@@ -39,7 +39,6 @@ import com.infinitealarm.app.engine.AlarmRingService
 import com.infinitealarm.app.ui.theme.InfiniteAlarmTheme
 import kotlinx.coroutines.delay
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 class AlarmRingActivity : ComponentActivity() {
 
@@ -139,12 +138,14 @@ private fun AlarmRingScreen(
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
 ) {
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    var currentTimeText by remember { mutableStateOf(LocalTime.now().format(timeFormatter)) }
+    val is24Hour = rememberIs24HourFormat()
+    var currentTimeText by remember(is24Hour) {
+        mutableStateOf(formatTime(LocalTime.now(), is24Hour))
+    }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(is24Hour) {
         while (true) {
-            currentTimeText = LocalTime.now().format(timeFormatter)
+            currentTimeText = formatTime(LocalTime.now(), is24Hour)
             delay(1_000L)
         }
     }
