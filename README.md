@@ -44,7 +44,7 @@ InfiniteAlarm stores an unlimited number of alarms in a local Room database and 
 - Full-screen lock-screen ringing activity (`AlarmRingActivity`) and high-priority heads-up alarm notification with **Snooze (5 min)** and **Dismiss** actions.
 - Simultaneous alarms firing at the same minute are grouped and displayed together.
 - **Universal 5-Minute Snooze** runs in an independent `AlarmManager` slot with a live silent countdown notification (chronometer + one-tap **Dismiss**) that survives process death and reboots.
-- **Silent 30-Minute Upcoming Alarm Notification** alerts you before the next scheduled alarm with one-tap **Skip** (adds a per-alarm skip date for repeating alarms or disables one-time alarms) and **Skip Group Today** (adds a group skip date) actions.
+- **Silent 30-Minute Upcoming Alarm Notification** alerts you before the next scheduled alarm with one-tap **Skip** (adds a per-alarm skip date for repeating alarms or disables/deletes one-time alarms) and **Skip Group Today** (disables/deletes today's one-time alarms in that group and adds a group skip date for repeating alarms) actions.
 - Configurable default alarm ringtone plus per-alarm and bulk-generation ringtone selection, using `AudioAttributes.USAGE_ALARM` playback and optional vibration.
 - Respects the Android system 12-hour (`AM/PM`) vs. 24-hour clock format across all screens, time pickers, and notifications.
 
@@ -55,8 +55,9 @@ InfiniteAlarm stores an unlimited number of alarms in a local Room database and 
   - Exact Alarms (`SCHEDULE_EXACT_ALARM`)
   - Full-Screen Alerts (`USE_FULL_SCREEN_INTENT`)
   - Battery Optimization Exemption (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) + Samsung One UI Unrestricted Battery guidance
+- **Direct Boot aware** (`android:directBootAware="true"`): stores the Room database and preferences in Android's Device-Protected storage (with automatic one-time migration on unlock) so alarms reschedule on `LOCKED_BOOT_COMPLETED` and ring even after an overnight reboot or OS update before the phone is unlocked.
 - Automatically reschedules on boot (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`), time/timezone changes, app updates, and exact-alarm permission changes.
-- 100% offline: no `INTERNET` permission is declared in `AndroidManifest.xml`.
+- Hardened against intent spoofing (`AlarmReceiver` is `android:exported="false"`) and 100% offline (no `INTERNET` permission is declared in `AndroidManifest.xml`).
 
 ---
 
@@ -72,10 +73,12 @@ Android limits each app to 500 concurrent `AlarmManager` alarms, and Samsung's s
    - `NextTriggerCalculator` evaluates all enabled alarms against their repeat bitmask and applicable Except Dates using `java.time` (`LocalDate`, `LocalTime`, `ZonedDateTime`), producing strictly future timestamps aligned to exact minute boundaries (`second = 0, nano = 0`).
    - `AlarmScheduler.scheduleNext()` finds the earliest upcoming `triggerMillis`, collects all enabled alarm IDs matching that exact timestamp, and registers a single `AlarmManager.setAlarmClock(...)` entry.
    - When the alarm fires, `AlarmReceiver` validates the matched alarms, disables (or deletes if `autoDeleteAfterRing` is enabled) any one-time alarms, starts `AlarmRingService`, and immediately schedules the next earliest trigger using `nowOverride = maxOf(now, triggerMillis) + 1L` so back-to-back alarms (e.g., `08:00` and `08:01`) are never skipped.
+   - One-time alarms store their target `oneTimeTriggerMillis` so missed alarms (for example, while the phone is powered off) automatically expire instead of silently rolling over to the next day.
    - If no enabled alarms remain, Slot 1 is canceled and the status bar alarm icon clears.
 
 2. **Slot 2 — Universal Snooze (`SNOOZE_REQUEST_CODE = 1002`)**
    - Tapping **Snooze** persists the snooze target (`now + 5 min`, label, ringtone URI, vibration flag) in `SharedPreferences` (`AlarmPreferences`), registers Slot 2 with `AlarmManager.setAlarmClock(...)`, and posts a live silent chronometer countdown notification with a **Dismiss** action.
+   - Dismissing another alarm does not cancel an active snooze; snoozes are only cleared when they fire or are explicitly dismissed from the snooze notification.
    - Keeping snooze in its own slot keeps `NextTriggerCalculator` pure calendar math and ensures snoozes and their countdown notification survive process death and device reboots.
 
 3. **Slot 3 — 30-Minute Upcoming Alert (`UPCOMING_REQUEST_CODE = 1003`)**
@@ -84,9 +87,9 @@ Android limits each app to 500 concurrent `AlarmManager` alarms, and Samsung's s
 
 ### Database Schema
 
-Room database (`AlarmDatabase`) with two tables:
+Room database (`AlarmDatabase`, v2, stored in Device-Protected storage for Direct Boot) with two tables:
 
-- **`alarms` (`AlarmEntity`)**: `id`, `hour`, `minute`, `label`, `groupName`, `isEnabled`, `repeatDaysMask`, `snoozeUntilMillis`, `vibrate`, `ringtoneUri`, `autoDeleteAfterRing`, `createdAt`.
+- **`alarms` (`AlarmEntity`)**: `id`, `hour`, `minute`, `label`, `groupName`, `isEnabled`, `repeatDaysMask`, `snoozeUntilMillis`, `oneTimeTriggerMillis`, `vibrate`, `ringtoneUri`, `autoDeleteAfterRing`, `createdAt`.
 - **`except_dates` (`ExceptDateEntity`)**: `id`, `dateEpochDay`, `reason`, `scopeType` (`GLOBAL` | `GROUP` | `ALARM`), `scopeTarget` — with a unique index on `(dateEpochDay, scopeType, scopeTarget)`.
 
 Every write through `AlarmRepository` automatically invokes `AlarmScheduler.scheduleNext()`.
