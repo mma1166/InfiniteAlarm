@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.infinitealarm.app.InfiniteAlarmApp
+import com.infinitealarm.app.data.ExceptDateEntity
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -24,6 +25,9 @@ class AlarmReceiver : BroadcastReceiver() {
                 when (action) {
                     ACTION_ALARM_TRIGGER -> handleAlarmTrigger(context, intent)
                     ACTION_CANCEL_SNOOZE -> app.container.alarmScheduler.cancelUniversalSnooze()
+                    ACTION_SHOW_UPCOMING -> handleShowUpcoming(context, intent)
+                    ACTION_SKIP_UPCOMING -> handleSkipUpcoming(context, intent)
+                    ACTION_SKIP_UPCOMING_GROUP -> handleSkipUpcomingGroup(context, intent)
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_LOCKED_BOOT_COMPLETED,
                     Intent.ACTION_TIME_CHANGED,
@@ -81,6 +85,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
             val alarmDao = container.database.alarmDao()
             val exceptDateDao = container.database.exceptDateDao()
+            container.alarmScheduler.cancelUpcomingNotification()
 
             val nowMillis = System.currentTimeMillis()
             val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, nowMillis)
@@ -170,6 +175,101 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private suspend fun handleShowUpcoming(context: Context, intent: Intent) {
+        val app = context.applicationContext as InfiniteAlarmApp
+        val container = app.container
+        val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toSet().orEmpty()
+        val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, -1L)
+
+        if (passedIds.isEmpty() || triggerMillis <= System.currentTimeMillis()) {
+            container.alarmScheduler.cancelUpcomingNotification()
+            return
+        }
+
+        val now = ZonedDateTime.now()
+        val enabledAlarms = container.database.alarmDao().getEnabledAlarms()
+        val allExceptDates = container.database.exceptDateDao().getAll()
+
+        val matchingAlarms = enabledAlarms.filter { alarm ->
+            if (alarm.id !in passedIds) return@filter false
+            val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, exceptDates, now) == triggerMillis
+        }
+
+        if (matchingAlarms.isNotEmpty()) {
+            container.alarmScheduler.showUpcomingAlarmNotification(matchingAlarms, triggerMillis)
+        } else {
+            container.alarmScheduler.cancelUpcomingNotification()
+        }
+    }
+
+    private suspend fun handleSkipUpcoming(context: Context, intent: Intent) {
+        val app = context.applicationContext as InfiniteAlarmApp
+        val container = app.container
+        val alarmDao = container.database.alarmDao()
+        val exceptDateDao = container.database.exceptDateDao()
+
+        val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toList().orEmpty()
+        val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, System.currentTimeMillis())
+        val triggerDate = ZonedDateTime.ofInstant(
+            Instant.ofEpochMilli(triggerMillis),
+            ZoneId.systemDefault()
+        ).toLocalDate()
+
+        if (passedIds.isNotEmpty()) {
+            val alarms = alarmDao.getByIds(passedIds)
+            for (alarm in alarms) {
+                if (alarm.repeatDaysMask != DayOfWeekMask.NONE) {
+                    exceptDateDao.insert(
+                        ExceptDateEntity(
+                            dateEpochDay = triggerDate.toEpochDay(),
+                            reason = "Skipped",
+                            scopeType = ExceptDateEntity.SCOPE_ALARM,
+                            scopeTarget = alarm.id.toString()
+                        )
+                    )
+                } else {
+                    if (alarm.autoDeleteAfterRing) {
+                        alarmDao.deleteById(alarm.id)
+                        exceptDateDao.deleteForAlarm(alarm.id.toString())
+                    } else {
+                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                    }
+                }
+            }
+        }
+
+        container.alarmScheduler.cancelUpcomingNotification()
+        container.alarmScheduler.scheduleNext()
+    }
+
+    private suspend fun handleSkipUpcomingGroup(context: Context, intent: Intent) {
+        val app = context.applicationContext as InfiniteAlarmApp
+        val container = app.container
+        val exceptDateDao = container.database.exceptDateDao()
+
+        val groupName = intent.getStringExtra(EXTRA_GROUP_NAME)?.trim().orEmpty()
+        val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, System.currentTimeMillis())
+
+        if (groupName.isNotEmpty()) {
+            val triggerDate = ZonedDateTime.ofInstant(
+                Instant.ofEpochMilli(triggerMillis),
+                ZoneId.systemDefault()
+            ).toLocalDate()
+            exceptDateDao.insert(
+                ExceptDateEntity(
+                    dateEpochDay = triggerDate.toEpochDay(),
+                    reason = "Skipped group",
+                    scopeType = ExceptDateEntity.SCOPE_GROUP,
+                    scopeTarget = groupName
+                )
+            )
+        }
+
+        container.alarmScheduler.cancelUpcomingNotification()
+        container.alarmScheduler.scheduleNext()
+    }
+
     private fun startRingService(
         context: Context,
         label: String,
@@ -188,10 +288,14 @@ class AlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_ALARM_TRIGGER = "com.infinitealarm.app.action.ALARM_TRIGGER"
         const val ACTION_CANCEL_SNOOZE = "com.infinitealarm.app.action.CANCEL_SNOOZE"
+        const val ACTION_SHOW_UPCOMING = "com.infinitealarm.app.action.SHOW_UPCOMING"
+        const val ACTION_SKIP_UPCOMING = "com.infinitealarm.app.action.SKIP_UPCOMING"
+        const val ACTION_SKIP_UPCOMING_GROUP = "com.infinitealarm.app.action.SKIP_UPCOMING_GROUP"
         const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
         const val EXTRA_ALARM_IDS = "extra_alarm_ids"
         const val EXTRA_IS_SNOOZE = "extra_is_snooze"
         const val EXTRA_LABEL = "extra_label"
+        const val EXTRA_GROUP_NAME = "extra_group_name"
         const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
         const val EXTRA_VIBRATE = "extra_vibrate"
 

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.infinitealarm.app.MainActivity
 import com.infinitealarm.app.R
 import com.infinitealarm.app.data.AlarmDao
+import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.ExceptDateDao
 import com.infinitealarm.app.data.UniversalSnoozeState
@@ -71,6 +72,17 @@ class AlarmScheduler(
             return null
         }
 
+        val nowMillis = now.toInstant().toEpochMilli()
+        val upcomingTriggerMillis = batch.triggerMillis - UPCOMING_LEAD_TIME_MS
+        val batchAlarms = enabledAlarms.filter { it.id in batch.alarmIds }
+        if (upcomingTriggerMillis <= nowMillis) {
+            cancelUpcomingSlot()
+            showUpcomingAlarmNotification(batchAlarms, batch.triggerMillis)
+        } else {
+            cancelUpcomingNotification()
+            scheduleUpcomingSlot(batch, upcomingTriggerMillis)
+        }
+
         return batch
     }
 
@@ -78,6 +90,110 @@ class AlarmScheduler(
         val alarmPendingIntent = buildMainPendingIntent(batch = null)
         alarmManager.cancel(alarmPendingIntent)
         alarmPendingIntent.cancel()
+        cancelUpcomingSlot()
+        cancelUpcomingNotification()
+    }
+
+    private fun scheduleUpcomingSlot(batch: NextTriggerBatch, upcomingTriggerMillis: Long) {
+        if (!canScheduleExactAlarms()) return
+        val upcomingPendingIntent = buildUpcomingPendingIntent(batch)
+        try {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                upcomingTriggerMillis,
+                upcomingPendingIntent
+            )
+        } catch (_: SecurityException) {
+            return
+        }
+    }
+
+    fun cancelUpcomingSlot() {
+        val upcomingPendingIntent = buildUpcomingPendingIntent(batch = null)
+        alarmManager.cancel(upcomingPendingIntent)
+        upcomingPendingIntent.cancel()
+    }
+
+    fun cancelUpcomingNotification() {
+        NotificationManagerCompat.from(context).cancel(UPCOMING_NOTIFICATION_ID)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showUpcomingAlarmNotification(alarms: List<AlarmEntity>, triggerMillis: Long) {
+        if (alarms.isEmpty()) {
+            cancelUpcomingNotification()
+            return
+        }
+        if (!hasPostNotificationsPermission()) return
+
+        ensureUpcomingNotificationChannel()
+
+        val combinedLabel = alarms
+            .map { it.label.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" • ")
+        val title = if (combinedLabel.isNotEmpty()) "Upcoming: $combinedLabel" else "Upcoming alarm"
+
+        val formattedTime = formatTime(context, triggerMillis)
+        val groupName = alarms
+            .firstOrNull { it.groupName.isNotBlank() }
+            ?.groupName
+            ?.trim()
+        val contentText = if (!groupName.isNullOrEmpty()) {
+            "$formattedTime • $groupName"
+        } else {
+            formattedTime
+        }
+
+        val builder = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(buildShowIntent())
+            .addAction(
+                0,
+                "Skip",
+                buildSkipUpcomingPendingIntent(
+                    alarmIds = alarms.map { it.id }.toLongArray(),
+                    triggerMillis = triggerMillis
+                )
+            )
+
+        if (!groupName.isNullOrEmpty()) {
+            builder.addAction(
+                0,
+                "Skip Group Today",
+                buildSkipUpcomingGroupPendingIntent(
+                    groupName = groupName,
+                    triggerMillis = triggerMillis
+                )
+            )
+        }
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(UPCOMING_NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    private fun ensureUpcomingNotificationChannel() {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(UPCOMING_CHANNEL_ID) != null) return
+
+        val channel = NotificationChannel(
+            UPCOMING_CHANNEL_ID,
+            "Upcoming Alarm",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Silent notice 30 minutes before an upcoming alarm"
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(channel)
     }
 
     fun scheduleUniversalSnooze(
@@ -229,6 +345,56 @@ class AlarmScheduler(
         )
     }
 
+    private fun buildUpcomingPendingIntent(batch: NextTriggerBatch?): PendingIntent {
+        val upcomingIntent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_SHOW_UPCOMING
+            if (batch != null) {
+                putExtra(AlarmReceiver.EXTRA_TRIGGER_MILLIS, batch.triggerMillis)
+                putExtra(AlarmReceiver.EXTRA_ALARM_IDS, batch.alarmIds.toLongArray())
+            }
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            UPCOMING_REQUEST_CODE,
+            upcomingIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildSkipUpcomingPendingIntent(
+        alarmIds: LongArray,
+        triggerMillis: Long
+    ): PendingIntent {
+        val skipIntent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_SKIP_UPCOMING
+            putExtra(AlarmReceiver.EXTRA_ALARM_IDS, alarmIds)
+            putExtra(AlarmReceiver.EXTRA_TRIGGER_MILLIS, triggerMillis)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_SKIP_UPCOMING,
+            skipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildSkipUpcomingGroupPendingIntent(
+        groupName: String,
+        triggerMillis: Long
+    ): PendingIntent {
+        val skipGroupIntent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_SKIP_UPCOMING_GROUP
+            putExtra(AlarmReceiver.EXTRA_GROUP_NAME, groupName)
+            putExtra(AlarmReceiver.EXTRA_TRIGGER_MILLIS, triggerMillis)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_SKIP_UPCOMING_GROUP,
+            skipGroupIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun buildCancelSnoozePendingIntent(): PendingIntent {
         val cancelIntent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_CANCEL_SNOOZE
@@ -258,11 +424,17 @@ class AlarmScheduler(
     companion object {
         const val MAIN_REQUEST_CODE = 1001
         const val SNOOZE_REQUEST_CODE = 1002
+        const val UPCOMING_REQUEST_CODE = 1003
         const val DEFAULT_SNOOZE_MINUTES = 5
+        const val UPCOMING_LEAD_TIME_MS = 30 * 60_000L
         const val SNOOZE_CHANNEL_ID = "infinite_alarm_snooze_v1"
         const val SNOOZE_NOTIFICATION_ID = 2002
+        const val UPCOMING_CHANNEL_ID = "infinite_alarm_upcoming_v1"
+        const val UPCOMING_NOTIFICATION_ID = 2003
 
-        private const val REQUEST_CODE_SHOW = 1003
         private const val REQUEST_CODE_CANCEL_SNOOZE = 1004
+        private const val REQUEST_CODE_SKIP_UPCOMING = 1005
+        private const val REQUEST_CODE_SKIP_UPCOMING_GROUP = 1006
+        private const val REQUEST_CODE_SHOW = 1010
     }
 }

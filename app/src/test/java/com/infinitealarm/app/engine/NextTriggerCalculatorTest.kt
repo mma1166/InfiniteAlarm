@@ -265,4 +265,131 @@ class NextTriggerCalculatorTest {
         assertEquals(zdt(2026, 12, 21, 8, 0).toInstant().toEpochMilli(), batch!!.triggerMillis)
         assertEquals(listOf(31L, 32L), batch.alarmIds)
     }
+
+    @Test
+    fun skipUpcomingRepeatingAlarm_perAlarmExceptDateAdvancesOnlyThatAlarmPastTodayWhileKeepingEnabled() {
+        // 2026-12-21 is Monday, 2026-12-22 is Tuesday
+        val now = zdt(2026, 12, 21, 6, 35)
+        val firstAlarm = AlarmEntity(
+            id = 40,
+            hour = 7,
+            minute = 0,
+            groupName = "Morning Office",
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.WEEKDAYS
+        )
+        val secondAlarm = AlarmEntity(
+            id = 41,
+            hour = 7,
+            minute = 15,
+            groupName = "Morning Office",
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.WEEKDAYS
+        )
+
+        val skipFirstToday = listOf(
+            ExceptDateEntity(
+                dateEpochDay = LocalDate.of(2026, 12, 21).toEpochDay(),
+                reason = "Skipped",
+                scopeType = ExceptDateEntity.SCOPE_ALARM,
+                scopeTarget = firstAlarm.id.toString()
+            )
+        )
+
+        val firstNext = NextTriggerCalculator.calculateNextTriggerMillis(
+            alarm = firstAlarm,
+            exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(firstAlarm, skipFirstToday),
+            now = now
+        )
+        assertEquals(true, firstAlarm.isEnabled)
+        assertEquals(zdt(2026, 12, 22, 7, 0).toInstant().toEpochMilli(), firstNext)
+
+        val earliestBatch = NextTriggerCalculator.findEarliestNextTrigger(
+            alarms = listOf(firstAlarm, secondAlarm),
+            allExceptDates = skipFirstToday,
+            now = now
+        )
+        assertNotNull(earliestBatch)
+        assertEquals(zdt(2026, 12, 21, 7, 15).toInstant().toEpochMilli(), earliestBatch!!.triggerMillis)
+        assertEquals(listOf(41L), earliestBatch.alarmIds)
+    }
+
+    @Test
+    fun skipUpcomingGroupToday_groupExceptDateAdvancesAllGroupAlarmsPastTodayWhileKeepingEnabled() {
+        // 2026-12-21 is Monday, 2026-12-22 is Tuesday
+        val now = zdt(2026, 12, 21, 6, 35)
+        val office700 = AlarmEntity(
+            id = 50,
+            hour = 7,
+            minute = 0,
+            groupName = "Morning Office",
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.WEEKDAYS
+        )
+        val office715 = AlarmEntity(
+            id = 51,
+            hour = 7,
+            minute = 15,
+            groupName = "Morning Office",
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.WEEKDAYS
+        )
+        val gym800 = AlarmEntity(
+            id = 52,
+            hour = 8,
+            minute = 0,
+            groupName = "Gym",
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.DAILY
+        )
+
+        val skipOfficeGroupToday = listOf(
+            ExceptDateEntity(
+                dateEpochDay = LocalDate.of(2026, 12, 21).toEpochDay(),
+                reason = "Skipped group",
+                scopeType = ExceptDateEntity.SCOPE_GROUP,
+                scopeTarget = "Morning Office"
+            )
+        )
+
+        assertEquals(true, office700.isEnabled)
+        assertEquals(true, office715.isEnabled)
+
+        assertEquals(
+            zdt(2026, 12, 22, 7, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(
+                office700,
+                NextTriggerCalculator.resolveExceptDatesForAlarm(office700, skipOfficeGroupToday),
+                now
+            )
+        )
+        assertEquals(
+            zdt(2026, 12, 22, 7, 15).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(
+                office715,
+                NextTriggerCalculator.resolveExceptDatesForAlarm(office715, skipOfficeGroupToday),
+                now
+            )
+        )
+
+        // Next earliest across all alarms is Gym at 8:00 today
+        val earliestWithOtherGroup = NextTriggerCalculator.findEarliestNextTrigger(
+            alarms = listOf(office700, office715, gym800),
+            allExceptDates = skipOfficeGroupToday,
+            now = now
+        )
+        assertNotNull(earliestWithOtherGroup)
+        assertEquals(zdt(2026, 12, 21, 8, 0).toInstant().toEpochMilli(), earliestWithOtherGroup!!.triggerMillis)
+        assertEquals(listOf(52L), earliestWithOtherGroup.alarmIds)
+
+        // When only Morning Office alarms exist, next earliest advances to Tuesday 7:00
+        val earliestOfficeOnly = NextTriggerCalculator.findEarliestNextTrigger(
+            alarms = listOf(office700, office715),
+            allExceptDates = skipOfficeGroupToday,
+            now = now
+        )
+        assertNotNull(earliestOfficeOnly)
+        assertEquals(zdt(2026, 12, 22, 7, 0).toInstant().toEpochMilli(), earliestOfficeOnly!!.triggerMillis)
+        assertEquals(listOf(50L), earliestOfficeOnly.alarmIds)
+    }
 }
