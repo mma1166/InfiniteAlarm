@@ -1,13 +1,33 @@
 package com.infinitealarm.app.data
 
 import com.infinitealarm.app.engine.AlarmScheduler
+import com.infinitealarm.app.engine.DayOfWeekMask
+import com.infinitealarm.app.engine.NextTriggerCalculator
 import kotlinx.coroutines.flow.Flow
+import java.time.ZonedDateTime
 
 class AlarmRepository(
     private val alarmDao: AlarmDao,
     private val exceptDateDao: ExceptDateDao,
     private val alarmScheduler: AlarmScheduler
 ) {
+
+    private fun prepareForStorage(
+        alarm: AlarmEntity,
+        allExceptDates: List<ExceptDateEntity>,
+        now: ZonedDateTime
+    ): AlarmEntity {
+        if (!alarm.isEnabled || alarm.repeatDaysMask != DayOfWeekMask.NONE) {
+            return alarm.copy(oneTimeTriggerMillis = null)
+        }
+        val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+        val triggerMillis = NextTriggerCalculator.calculateNextTriggerMillis(
+            alarm = alarm.copy(oneTimeTriggerMillis = null),
+            exceptDates = exceptDates,
+            now = now
+        )
+        return alarm.copy(oneTimeTriggerMillis = triggerMillis)
+    }
 
     fun observeAllAlarms(): Flow<List<AlarmEntity>> = alarmDao.observeAll()
 
@@ -27,25 +47,45 @@ class AlarmRepository(
     suspend fun getAllExceptDates(): List<ExceptDateEntity> = exceptDateDao.getAll()
 
     suspend fun insertAlarm(alarm: AlarmEntity): Long {
-        val id = alarmDao.insert(alarm)
+        val prepared = prepareForStorage(alarm, exceptDateDao.getAll(), ZonedDateTime.now())
+        val id = alarmDao.insert(prepared)
         alarmScheduler.scheduleNext()
         return id
     }
 
     suspend fun insertAlarms(alarms: List<AlarmEntity>): List<Long> {
-        val ids = alarmDao.insertAll(alarms)
+        val allExceptDates = exceptDateDao.getAll()
+        val now = ZonedDateTime.now()
+        val prepared = alarms.map { prepareForStorage(it, allExceptDates, now) }
+        val ids = alarmDao.insertAll(prepared)
         alarmScheduler.scheduleNext()
         return ids
     }
 
     suspend fun updateAlarm(alarm: AlarmEntity) {
-        alarmDao.update(alarm)
+        val prepared = prepareForStorage(alarm, exceptDateDao.getAll(), ZonedDateTime.now())
+        alarmDao.update(prepared)
         alarmScheduler.scheduleNext()
     }
 
     suspend fun setAlarmsEnabled(ids: List<Long>, isEnabled: Boolean) {
         if (ids.isEmpty()) return
-        alarmDao.updateEnabledByIds(ids, isEnabled)
+        if (!isEnabled) {
+            alarmDao.updateEnabledByIds(ids, false)
+        } else {
+            val allExceptDates = exceptDateDao.getAll()
+            val now = ZonedDateTime.now()
+            val updated = alarmDao.getByIds(ids).map { alarm ->
+                prepareForStorage(
+                    alarm = alarm.copy(isEnabled = true, snoozeUntilMillis = null),
+                    allExceptDates = allExceptDates,
+                    now = now
+                )
+            }
+            if (updated.isNotEmpty()) {
+                alarmDao.updateAll(updated)
+            }
+        }
         alarmScheduler.scheduleNext()
     }
 
@@ -77,7 +117,13 @@ class AlarmRepository(
                     alarmDao.deleteById(alarm.id)
                     exceptDateDao.deleteForAlarm(alarm.id.toString())
                 } else {
-                    alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                    alarmDao.update(
+                        alarm.copy(
+                            isEnabled = false,
+                            snoozeUntilMillis = null,
+                            oneTimeTriggerMillis = null
+                        )
+                    )
                 }
             } else if (alarm.snoozeUntilMillis != null) {
                 alarmDao.update(alarm.copy(snoozeUntilMillis = null))

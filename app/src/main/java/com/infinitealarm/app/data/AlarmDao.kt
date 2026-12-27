@@ -34,7 +34,10 @@ interface AlarmDao {
     @Update
     suspend fun update(alarm: AlarmEntity)
 
-    @Query("UPDATE alarms SET isEnabled = :isEnabled, snoozeUntilMillis = NULL WHERE id IN (:ids)")
+    @Update
+    suspend fun updateAll(alarms: List<AlarmEntity>)
+
+    @Query("UPDATE alarms SET isEnabled = :isEnabled, snoozeUntilMillis = NULL, oneTimeTriggerMillis = NULL WHERE id IN (:ids)")
     suspend fun updateEnabledByIds(ids: List<Long>, isEnabled: Boolean)
 
     @Query("UPDATE alarms SET snoozeUntilMillis = :snoozeUntilMillis WHERE id IN (:ids)")

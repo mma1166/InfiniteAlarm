@@ -144,7 +144,13 @@ class AlarmReceiver : BroadcastReceiver() {
                         alarmDao.deleteById(alarm.id)
                         exceptDateDao.deleteForAlarm(alarm.id.toString())
                     } else {
-                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                        alarmDao.update(
+                            alarm.copy(
+                                isEnabled = false,
+                                snoozeUntilMillis = null,
+                                oneTimeTriggerMillis = null
+                            )
+                        )
                     }
                 }
             }
@@ -233,7 +239,13 @@ class AlarmReceiver : BroadcastReceiver() {
                         alarmDao.deleteById(alarm.id)
                         exceptDateDao.deleteForAlarm(alarm.id.toString())
                     } else {
-                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                        alarmDao.update(
+                            alarm.copy(
+                                isEnabled = false,
+                                snoozeUntilMillis = null,
+                                oneTimeTriggerMillis = null
+                            )
+                        )
                     }
                 }
             }
@@ -278,7 +290,13 @@ class AlarmReceiver : BroadcastReceiver() {
                             alarmDao.deleteById(alarm.id)
                             exceptDateDao.deleteForAlarm(alarm.id.toString())
                         } else {
-                            alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                            alarmDao.update(
+                                alarm.copy(
+                                    isEnabled = false,
+                                    snoozeUntilMillis = null,
+                                    oneTimeTriggerMillis = null
+                                )
+                            )
                         }
                     }
                 }

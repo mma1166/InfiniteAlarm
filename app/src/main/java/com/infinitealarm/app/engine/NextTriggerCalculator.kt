@@ -2,6 +2,7 @@ package com.infinitealarm.app.engine
 
 import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.data.ExceptDateEntity
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -15,6 +16,12 @@ object NextTriggerCalculator {
 
     private const val MAX_LOOKAHEAD_DAYS = 366
 
+    fun isExpiredOneTimeAlarm(alarm: AlarmEntity, nowMillis: Long): Boolean =
+        alarm.isEnabled &&
+            alarm.repeatDaysMask == DayOfWeekMask.NONE &&
+            alarm.oneTimeTriggerMillis != null &&
+            alarm.oneTimeTriggerMillis <= nowMillis
+
     fun calculateNextTriggerMillis(
         alarm: AlarmEntity,
         exceptDates: Set<LocalDate>,
@@ -23,6 +30,18 @@ object NextTriggerCalculator {
         if (!alarm.isEnabled) return null
 
         val nowMillis = now.toInstant().toEpochMilli()
+
+        if (alarm.repeatDaysMask == DayOfWeekMask.NONE && alarm.oneTimeTriggerMillis != null) {
+            if (alarm.oneTimeTriggerMillis <= nowMillis) return null
+            val targetDate = ZonedDateTime.ofInstant(
+                Instant.ofEpochMilli(alarm.oneTimeTriggerMillis),
+                now.zone
+            ).toLocalDate()
+            if (targetDate !in exceptDates) {
+                return alarm.oneTimeTriggerMillis
+            }
+        }
+
         val targetTime = LocalTime.of(alarm.hour, alarm.minute, 0, 0)
         val startDate = now.toLocalDate()
 

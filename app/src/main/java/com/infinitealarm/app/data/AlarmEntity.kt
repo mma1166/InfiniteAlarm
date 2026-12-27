@@ -17,5 +17,6 @@ data class AlarmEntity(
     val vibrate: Boolean = true,
     val ringtoneUri: String? = null,
     val autoDeleteAfterRing: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val oneTimeTriggerMillis: Long? = null
 )

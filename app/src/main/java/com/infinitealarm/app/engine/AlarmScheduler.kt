@@ -43,10 +43,42 @@ class AlarmScheduler(
             ZonedDateTime.now()
         }
 
-        val enabledAlarms = alarmDao.getEnabledAlarms()
+        val nowMillis = now.toInstant().toEpochMilli()
+        val rawEnabledAlarms = alarmDao.getEnabledAlarms()
         val allExceptDates = exceptDateDao.getAll()
+
+        val activeEnabledAlarms = mutableListOf<AlarmEntity>()
+        for (alarm in rawEnabledAlarms) {
+            if (NextTriggerCalculator.isExpiredOneTimeAlarm(alarm, nowMillis)) {
+                if (alarm.autoDeleteAfterRing) {
+                    alarmDao.deleteById(alarm.id)
+                    exceptDateDao.deleteForAlarm(alarm.id.toString())
+                } else {
+                    alarmDao.update(
+                        alarm.copy(
+                            isEnabled = false,
+                            snoozeUntilMillis = null,
+                            oneTimeTriggerMillis = null
+                        )
+                    )
+                }
+            } else if (alarm.repeatDaysMask == DayOfWeekMask.NONE && alarm.oneTimeTriggerMillis == null) {
+                val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+                val computedTrigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, exceptDates, now)
+                if (computedTrigger != null) {
+                    val backfilled = alarm.copy(oneTimeTriggerMillis = computedTrigger)
+                    alarmDao.update(backfilled)
+                    activeEnabledAlarms.add(backfilled)
+                } else {
+                    activeEnabledAlarms.add(alarm)
+                }
+            } else {
+                activeEnabledAlarms.add(alarm)
+            }
+        }
+
         val batch = NextTriggerCalculator.findEarliestNextTrigger(
-            alarms = enabledAlarms,
+            alarms = activeEnabledAlarms,
             allExceptDates = allExceptDates,
             now = now
         )
@@ -72,9 +104,8 @@ class AlarmScheduler(
             return null
         }
 
-        val nowMillis = now.toInstant().toEpochMilli()
         val upcomingTriggerMillis = batch.triggerMillis - UPCOMING_LEAD_TIME_MS
-        val batchAlarms = enabledAlarms.filter { it.id in batch.alarmIds }
+        val batchAlarms = activeEnabledAlarms.filter { it.id in batch.alarmIds }
         if (upcomingTriggerMillis <= nowMillis) {
             cancelUpcomingSlot()
             showUpcomingAlarmNotification(batchAlarms, batch.triggerMillis)

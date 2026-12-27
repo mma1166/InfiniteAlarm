@@ -392,4 +392,27 @@ class NextTriggerCalculatorTest {
         assertEquals(zdt(2026, 12, 22, 7, 0).toInstant().toEpochMilli(), earliestOfficeOnly!!.triggerMillis)
         assertEquals(listOf(50L), earliestOfficeOnly.alarmIds)
     }
+
+    @Test
+    fun oneTime_expiredTargetMillis_returnsNullAndFlagsExpiredInsteadOfRollingToTomorrow() {
+        val scheduledAt0800 = zdt(2026, 12, 21, 8, 0).toInstant().toEpochMilli()
+        val alarm = AlarmEntity(
+            id = 60,
+            hour = 8,
+            minute = 0,
+            isEnabled = true,
+            repeatDaysMask = DayOfWeekMask.NONE,
+            oneTimeTriggerMillis = scheduledAt0800
+        )
+
+        // Before 08:00 -> still scheduled for 08:00 today
+        val before = zdt(2026, 12, 21, 7, 30)
+        assertFalse(NextTriggerCalculator.isExpiredOneTimeAlarm(alarm, before.toInstant().toEpochMilli()))
+        assertEquals(scheduledAt0800, NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), before))
+
+        // After 08:00 (e.g., phone booted at 09:00) -> expired, returns null (does NOT roll to Dec 22)
+        val after = zdt(2026, 12, 21, 9, 0)
+        assertEquals(true, NextTriggerCalculator.isExpiredOneTimeAlarm(alarm, after.toInstant().toEpochMilli()))
+        assertNull(NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), after))
+    }
 }
