@@ -35,4 +35,7 @@ interface ExceptDateDao {
 
     @Query("DELETE FROM except_dates WHERE scopeType = 'ALARM' AND scopeTarget = :alarmIdTarget")
     suspend fun deleteForAlarm(alarmIdTarget: String)
+
+    @Query("DELETE FROM except_dates WHERE dateEpochDay < :todayEpochDay")
+    suspend fun deletePastDates(todayEpochDay: Long): Int
 }

@@ -1,6 +1,7 @@
 package com.infinitealarm.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,10 +26,12 @@ import androidx.compose.material.icons.filled.AlarmOff
 import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -74,9 +77,11 @@ fun AlarmListScreen(
     viewModel: AlarmListViewModel,
     onNavigateToBulkGenerator: () -> Unit,
     onNavigateToSingleEditor: (Long) -> Unit,
+    onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val permissionStatus = rememberPermissionStatus()
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showGroupSelectMenu by remember { mutableStateOf(false) }
 
@@ -221,6 +226,16 @@ fun AlarmListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            if (permissionStatus.hasMissingCriticalPermissions) {
+                MissingPermissionsWarningBanner(
+                    missingCount = permissionStatus.missingCount,
+                    onClick = onNavigateToSetup,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                )
+            }
+
             NextAlarmCountdownBanner(
                 nextTriggerMillis = uiState.nextTriggerMillis,
                 nextTriggerLabels = uiState.nextTriggerLabels,
@@ -325,6 +340,54 @@ fun AlarmListScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun MissingPermissionsWarningBanner(
+    missingCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Alarms may not ring reliably",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = "$missingCount permission${if (missingCount == 1) "" else "s"} missing • Tap to open Setup",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "Go to Setup",
+                tint = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
     }
 }
 

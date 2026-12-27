@@ -1,31 +1,21 @@
 package com.infinitealarm.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -80,6 +70,16 @@ fun InfiniteAlarmNavHost(
         factory = AlarmListViewModel.provideFactory(appContainer.alarmRepository)
     )
 
+    val navigateToTopLevel: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -90,15 +90,7 @@ fun InfiniteAlarmNavHost(
                         val selected = currentDestination?.hierarchy?.any { it.route == tab.screen.route } == true
                         NavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                navController.navigate(tab.screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTopLevel(tab.screen.route) },
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
@@ -127,26 +119,21 @@ fun InfiniteAlarmNavHost(
                     },
                     onNavigateToSingleEditor = { alarmId ->
                         navController.navigate(Screen.AlarmEditor.createRoute(alarmId))
+                    },
+                    onNavigateToSetup = {
+                        navigateToTopLevel(Screen.Setup.route)
                     }
                 )
             }
 
             composable(Screen.ExceptDates.route) {
-                TabInfoScreen(
-                    title = "Except Dates",
-                    icon = Icons.Default.EventBusy,
-                    heading = "Global & Group Holidays",
-                    description = "Manage unlimited global holidays and per-group skip dates here."
+                ExceptDatesScreen(
+                    repository = appContainer.alarmRepository
                 )
             }
 
             composable(Screen.Setup.route) {
-                TabInfoScreen(
-                    title = "Setup",
-                    icon = Icons.Default.Tune,
-                    heading = "Reliability Checklist",
-                    description = "Configure exact alarms, full-screen alerts, and battery settings for Samsung One UI."
-                )
+                PermissionsScreen()
             }
 
             composable(Screen.BulkGenerator.route) {
@@ -172,48 +159,6 @@ fun InfiniteAlarmNavHost(
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabInfoScreen(
-    title: String,
-    icon: ImageVector,
-    heading: String,
-    description: String
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(title) })
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(56.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = heading,
-                style = MaterialTheme.typography.titleLarge
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

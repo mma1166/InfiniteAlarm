@@ -110,6 +110,14 @@ class AlarmRepository(
         alarmScheduler.scheduleNext()
     }
 
+    suspend fun clearPastExceptDates(todayEpochDay: Long): Int {
+        val deleted = exceptDateDao.deletePastDates(todayEpochDay)
+        if (deleted > 0) {
+            alarmScheduler.scheduleNext()
+        }
+        return deleted
+    }
+
     suspend fun reschedule() {
         alarmScheduler.scheduleNext()
     }
