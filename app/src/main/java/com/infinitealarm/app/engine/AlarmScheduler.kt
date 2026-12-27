@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.infinitealarm.app.MainActivity
 import com.infinitealarm.app.data.AlarmDao
 import com.infinitealarm.app.data.ExceptDateDao
@@ -32,32 +33,17 @@ class AlarmScheduler(
             return null
         }
 
-        val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
-            action = AlarmReceiver.ACTION_ALARM_TRIGGER
-            putExtra(AlarmReceiver.EXTRA_TRIGGER_MILLIS, batch.triggerMillis)
-            putExtra(AlarmReceiver.EXTRA_ALARM_IDS, batch.alarmIds.toLongArray())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            return null
         }
 
-        val triggerPendingIntent = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE_TRIGGER,
-            triggerIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val showIntent = PendingIntent.getActivity(
-            context,
-            REQUEST_CODE_SHOW,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val alarmPendingIntent = buildAlarmPendingIntent(batch)
+        val showIntent = buildShowIntent()
 
         try {
             alarmManager.setAlarmClock(
                 AlarmManager.AlarmClockInfo(batch.triggerMillis, showIntent),
-                triggerPendingIntent
+                alarmPendingIntent
             )
         } catch (_: SecurityException) {
             return null
@@ -67,19 +53,39 @@ class AlarmScheduler(
     }
 
     fun cancelScheduled() {
+        val alarmPendingIntent = buildAlarmPendingIntent(batch = null)
+        alarmManager.cancel(alarmPendingIntent)
+        alarmPendingIntent.cancel()
+    }
+
+    private fun buildAlarmPendingIntent(batch: NextTriggerBatch?): PendingIntent {
         val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_ALARM_TRIGGER
+            if (batch != null) {
+                putExtra(AlarmReceiver.EXTRA_TRIGGER_MILLIS, batch.triggerMillis)
+                putExtra(AlarmReceiver.EXTRA_ALARM_IDS, batch.alarmIds.toLongArray())
+            }
         }
-        val existing = PendingIntent.getBroadcast(
+        return PendingIntent.getBroadcast(
             context,
             REQUEST_CODE_TRIGGER,
             triggerIntent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        if (existing != null) {
-            alarmManager.cancel(existing)
-            existing.cancel()
+    }
+
+    private fun buildShowIntent(): PendingIntent {
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_SHOW,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     companion object {
