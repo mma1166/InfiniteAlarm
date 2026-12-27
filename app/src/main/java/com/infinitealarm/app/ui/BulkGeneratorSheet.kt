@@ -1,5 +1,8 @@
 package com.infinitealarm.app.ui
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.infinitealarm.app.data.AlarmEntity
+import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import kotlinx.coroutines.launch
 import java.time.LocalTime
@@ -87,9 +92,11 @@ internal fun generateBulkAlarmTimes(
 @Composable
 fun BulkGeneratorSheet(
     repository: AlarmRepository,
+    alarmPreferences: AlarmPreferences,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val is24Hour = rememberIs24HourFormat()
     val existingGroups by repository.observeDistinctGroups().collectAsState(initial = emptyList())
@@ -101,9 +108,22 @@ fun BulkGeneratorSheet(
     var groupName by remember { mutableStateOf("General") }
     var label by remember { mutableStateOf("") }
     var repeatDaysMask by remember { mutableIntStateOf(0) }
+    var ringtoneUri by remember(alarmPreferences) { mutableStateOf(alarmPreferences.defaultRingtoneUri) }
     var vibrate by remember { mutableStateOf(true) }
     var autoDeleteAfterRing by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            ringtoneUri = AlarmPreferences.extractPickedRingtoneUri(result.data)?.toString()
+        }
+    }
+
+    val ringtoneTitle = remember(ringtoneUri) {
+        AlarmPreferences.resolveRingtoneTitle(context, ringtoneUri)
+    }
 
     var showFromPicker by remember { mutableStateOf(false) }
     var showToPicker by remember { mutableStateOf(false) }
@@ -280,6 +300,51 @@ fun BulkGeneratorSheet(
                 onMaskChange = { repeatDaysMask = it }
             )
 
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        ringtonePickerLauncher.launch(
+                            AlarmPreferences.createAlarmRingtonePickerIntent(ringtoneUri)
+                        )
+                    },
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Alarm Sound",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = ringtoneTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!ringtoneUri.isNullOrBlank()) {
+                        TextButton(onClick = { ringtoneUri = null }) {
+                            Text("Reset")
+                        }
+                    }
+                }
+            }
+
             ToggleRow(
                 title = "Vibrate",
                 subtitle = "Vibrate when alarm rings",
@@ -312,6 +377,7 @@ fun BulkGeneratorSheet(
                             isEnabled = true,
                             repeatDaysMask = repeatDaysMask,
                             vibrate = vibrate,
+                            ringtoneUri = ringtoneUri,
                             autoDeleteAfterRing = autoDeleteAfterRing,
                             createdAt = now + index
                         )

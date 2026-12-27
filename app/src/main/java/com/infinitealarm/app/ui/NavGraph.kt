@@ -47,7 +47,7 @@ private data class BottomNavTab(
 private val BOTTOM_NAV_TABS = listOf(
     BottomNavTab(Screen.Alarms, "Alarms", Icons.Default.Alarm),
     BottomNavTab(Screen.ExceptDates, "Except Dates", Icons.Default.EventBusy),
-    BottomNavTab(Screen.Setup, "Setup", Icons.Default.Tune)
+    BottomNavTab(Screen.Setup, "Settings", Icons.Default.Tune)
 )
 
 private val TOP_LEVEL_ROUTES = setOf(
@@ -133,12 +133,15 @@ fun InfiniteAlarmNavHost(
             }
 
             composable(Screen.Setup.route) {
-                PermissionsScreen()
+                PermissionsScreen(
+                    alarmPreferences = appContainer.alarmPreferences
+                )
             }
 
             composable(Screen.BulkGenerator.route) {
                 BulkGeneratorSheet(
                     repository = appContainer.alarmRepository,
+                    alarmPreferences = appContainer.alarmPreferences,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
@@ -156,9 +159,12 @@ fun InfiniteAlarmNavHost(
                 AlarmEditorScreen(
                     alarmId = alarmId,
                     repository = appContainer.alarmRepository,
+                    alarmPreferences = appContainer.alarmPreferences,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
         }
     }
+
+    FirstLaunchPermissionsModal()
 }

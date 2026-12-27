@@ -375,7 +375,7 @@ private fun MissingPermissionsWarningBanner(
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
                 Text(
-                    text = "$missingCount permission${if (missingCount == 1) "" else "s"} missing • Tap to open Setup",
+                    text = "$missingCount permission${if (missingCount == 1) "" else "s"} missing • Tap to open Settings",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                 )

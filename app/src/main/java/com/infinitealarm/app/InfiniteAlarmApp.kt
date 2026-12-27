@@ -3,6 +3,7 @@ package com.infinitealarm.app
 import android.app.Application
 import android.content.Context
 import com.infinitealarm.app.data.AlarmDatabase
+import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import com.infinitealarm.app.engine.AlarmScheduler
 
@@ -30,6 +31,10 @@ class AppContainer(context: Context) {
             alarmDao = database.alarmDao(),
             exceptDateDao = database.exceptDateDao()
         )
+    }
+
+    val alarmPreferences: AlarmPreferences by lazy {
+        AlarmPreferences(appContext)
     }
 
     val alarmRepository: AlarmRepository by lazy {

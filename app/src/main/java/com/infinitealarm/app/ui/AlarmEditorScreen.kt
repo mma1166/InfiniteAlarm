@@ -1,10 +1,6 @@
 package com.infinitealarm.app.ui
 
 import android.app.Activity
-import android.content.Intent
-import android.media.RingtoneManager
-import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -65,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.infinitealarm.app.data.AlarmEntity
+import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import com.infinitealarm.app.data.ExceptDateEntity
 import com.infinitealarm.app.engine.NextTriggerCalculator
@@ -92,6 +89,7 @@ private val DAY_ITEMS = listOf(
 fun AlarmEditorScreen(
     alarmId: Long,
     repository: AlarmRepository,
+    alarmPreferences: AlarmPreferences,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,7 +113,9 @@ fun AlarmEditorScreen(
     var groupName by remember { mutableStateOf("General") }
     var repeatDaysMask by remember { mutableIntStateOf(0) }
     var vibrate by remember { mutableStateOf(true) }
-    var ringtoneUri by remember { mutableStateOf<String?>(null) }
+    var ringtoneUri by remember(alarmId, alarmPreferences) {
+        mutableStateOf(if (isEditMode) null else alarmPreferences.defaultRingtoneUri)
+    }
     var autoDeleteAfterRing by remember { mutableStateOf(false) }
     var pendingExceptDates by remember { mutableStateOf<List<Pair<LocalDate, String>>>(emptyList()) }
 
@@ -146,24 +146,12 @@ fun AlarmEditorScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            }
-            ringtoneUri = pickedUri?.toString()
+            ringtoneUri = AlarmPreferences.extractPickedRingtoneUri(result.data)?.toString()
         }
     }
 
     val ringtoneTitle = remember(ringtoneUri) {
-        if (ringtoneUri.isNullOrBlank()) {
-            "System default alarm sound"
-        } else {
-            runCatching {
-                RingtoneManager.getRingtone(context, Uri.parse(ringtoneUri))?.getTitle(context)
-            }.getOrNull() ?: "Custom alarm sound"
-        }
+        AlarmPreferences.resolveRingtoneTitle(context, ringtoneUri)
     }
 
     fun saveAlarm() {
@@ -340,17 +328,9 @@ fun AlarmEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                            putExtra(
-                                RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
-                                ringtoneUri?.let { Uri.parse(it) }
-                                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                            )
-                        }
-                        ringtonePickerLauncher.launch(intent)
+                        ringtonePickerLauncher.launch(
+                            AlarmPreferences.createAlarmRingtonePickerIntent(ringtoneUri)
+                        )
                     },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
