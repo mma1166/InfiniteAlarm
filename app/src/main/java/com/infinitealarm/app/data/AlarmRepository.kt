@@ -68,6 +68,24 @@ class AlarmRepository(
         alarmScheduler.scheduleNext()
     }
 
+    suspend fun dismissAlarms(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val alarms = alarmDao.getByIds(ids)
+        for (alarm in alarms) {
+            if (alarm.repeatDaysMask == 0) {
+                if (alarm.autoDeleteAfterRing) {
+                    alarmDao.deleteById(alarm.id)
+                    exceptDateDao.deleteForAlarm(alarm.id.toString())
+                } else {
+                    alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                }
+            } else if (alarm.snoozeUntilMillis != null) {
+                alarmDao.update(alarm.copy(snoozeUntilMillis = null))
+            }
+        }
+        alarmScheduler.scheduleNext()
+    }
+
     suspend fun clearSnoozeAndReschedule(ids: List<Long>) {
         if (ids.isEmpty()) return
         alarmDao.updateSnoozeByIds(ids, null)

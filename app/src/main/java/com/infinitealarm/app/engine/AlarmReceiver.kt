@@ -6,9 +6,6 @@ import android.content.Intent
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.infinitealarm.app.InfiniteAlarmApp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -19,9 +16,9 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val pendingResult = goAsync()
+        val app = context.applicationContext as InfiniteAlarmApp
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope.launch {
+        app.container.appScope.launch {
             try {
                 when (action) {
                     ACTION_ALARM_TRIGGER -> handleAlarmTrigger(context, intent)
@@ -59,11 +56,16 @@ class AlarmReceiver : BroadcastReceiver() {
             val alarmDao = container.database.alarmDao()
             val exceptDateDao = container.database.exceptDateDao()
 
-            val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, System.currentTimeMillis())
+            val nowMillis = System.currentTimeMillis()
+            val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, nowMillis)
             val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toList().orEmpty()
 
             val triggerZdt = ZonedDateTime.ofInstant(
                 Instant.ofEpochMilli(triggerMillis),
+                ZoneId.systemDefault()
+            )
+            val nowZdt = ZonedDateTime.ofInstant(
+                Instant.ofEpochMilli(nowMillis),
                 ZoneId.systemDefault()
             )
 
@@ -76,48 +78,46 @@ class AlarmReceiver : BroadcastReceiver() {
                 emptyList()
             }
 
-            val triggeredByMinute = enabledAlarms.filter { alarm ->
+            val triggeredByWindowOrMinute = enabledAlarms.filter { alarm ->
                 if (alarm.id in passedIds) return@filter false
                 val snooze = alarm.snoozeUntilMillis
-                if (snooze != null && snooze <= triggerMillis + 30_000L) {
+                val matchesSnoozeWindow = snooze != null &&
+                    snooze <= nowMillis + SNOOZE_WINDOW_FUTURE_MS &&
+                    snooze >= nowMillis - SNOOZE_WINDOW_PAST_MS
+
+                if (matchesSnoozeWindow) {
                     true
                 } else {
                     val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
-                    alarm.hour == triggerZdt.hour &&
+                    val matchesTriggerTime = alarm.hour == triggerZdt.hour &&
                         alarm.minute == triggerZdt.minute &&
                         triggerZdt.toLocalDate() !in exceptDates &&
                         (alarm.repeatDaysMask == 0 ||
                             (alarm.repeatDaysMask and NextTriggerCalculator.dayOfWeekToBit(triggerZdt.dayOfWeek)) != 0)
+                    val matchesNowTime = alarm.hour == nowZdt.hour &&
+                        alarm.minute == nowZdt.minute &&
+                        nowZdt.toLocalDate() !in exceptDates &&
+                        (alarm.repeatDaysMask == 0 ||
+                            (alarm.repeatDaysMask and NextTriggerCalculator.dayOfWeekToBit(nowZdt.dayOfWeek)) != 0)
+                    matchesTriggerTime || matchesNowTime
                 }
             }
 
-            val triggeredAlarms = (triggeredByIds + triggeredByMinute).distinctBy { it.id }
+            val triggeredAlarms = (triggeredByIds + triggeredByWindowOrMinute).distinctBy { it.id }
 
             if (triggeredAlarms.isEmpty()) {
                 container.alarmScheduler.scheduleNext()
                 return
             }
 
-            val idsToKeep = mutableListOf<Long>()
-            for (alarm in triggeredAlarms) {
-                if (alarm.repeatDaysMask == 0) {
-                    if (alarm.autoDeleteAfterRing) {
-                        alarmDao.deleteById(alarm.id)
-                        exceptDateDao.deleteForAlarm(alarm.id.toString())
-                    } else {
-                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
-                        idsToKeep.add(alarm.id)
-                    }
-                } else {
-                    if (alarm.snoozeUntilMillis != null) {
-                        alarmDao.update(alarm.copy(snoozeUntilMillis = null))
-                    }
-                    idsToKeep.add(alarm.id)
-                }
+            val snoozedIds = triggeredAlarms.filter { it.snoozeUntilMillis != null }.map { it.id }
+            if (snoozedIds.isNotEmpty()) {
+                alarmDao.updateSnoozeByIds(snoozedIds, null)
             }
 
             container.alarmScheduler.scheduleNext(ZonedDateTime.now().plusSeconds(1))
 
+            val activeIds = triggeredAlarms.map { it.id }.toLongArray()
             val combinedLabel = triggeredAlarms
                 .map { it.label.trim() }
                 .filter { it.isNotEmpty() }
@@ -130,7 +130,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
             val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
                 action = AlarmRingService.ACTION_START
-                putExtra(AlarmRingService.EXTRA_ALARM_IDS, idsToKeep.toLongArray())
+                putExtra(AlarmRingService.EXTRA_ALARM_IDS, activeIds)
                 putExtra(AlarmRingService.EXTRA_LABEL, combinedLabel)
                 putExtra(AlarmRingService.EXTRA_VIBRATE, shouldVibrate)
                 putExtra(AlarmRingService.EXTRA_RINGTONE_URI, ringtoneUri)
@@ -150,5 +150,7 @@ class AlarmReceiver : BroadcastReceiver() {
         private const val ACTION_SCHEDULE_EXACT_ALARM_CHANGED =
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
         private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
+        private const val SNOOZE_WINDOW_FUTURE_MS = 60_000L
+        private const val SNOOZE_WINDOW_PAST_MS = 5 * 60_000L
     }
 }

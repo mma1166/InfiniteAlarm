@@ -6,6 +6,9 @@ import com.infinitealarm.app.data.AlarmDatabase
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import com.infinitealarm.app.engine.AlarmScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class InfiniteAlarmApp : Application() {
 
@@ -20,6 +23,8 @@ class InfiniteAlarmApp : Application() {
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: AlarmDatabase by lazy {
         AlarmDatabase.create(appContext)

@@ -126,6 +126,28 @@ class NextTriggerCalculatorTest {
     }
 
     @Test
+    fun snoozeOverride_oneTimeAlarmStillEnabled_computesSnoozeUntilMillis() {
+        val now = zdt(2026, 12, 21, 8, 0)
+        val snoozeMillis = zdt(2026, 12, 21, 8, 5).toInstant().toEpochMilli()
+        val alarm = AlarmEntity(
+            id = 8,
+            hour = 8,
+            minute = 0,
+            isEnabled = true,
+            repeatDaysMask = 0,
+            snoozeUntilMillis = snoozeMillis
+        )
+
+        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
+        val batch = NextTriggerCalculator.findEarliestNextTrigger(listOf(alarm), emptySet<ExceptDateEntity>().toList(), now)
+
+        assertEquals(snoozeMillis, trigger)
+        assertNotNull(batch)
+        assertEquals(snoozeMillis, batch!!.triggerMillis)
+        assertEquals(listOf(8L), batch.alarmIds)
+    }
+
+    @Test
     fun disabledAlarm_returnsNull() {
         val now = zdt(2026, 12, 21, 8, 0)
         val alarm = AlarmEntity(id = 7, hour = 9, minute = 0, isEnabled = false)

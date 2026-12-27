@@ -44,6 +44,7 @@ class AlarmRingActivity : ComponentActivity() {
 
     private var alarmLabel by mutableStateOf("Alarm")
     private var alarmIds: LongArray = longArrayOf()
+    private var isProcessingAction by mutableStateOf(false)
 
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -68,6 +69,7 @@ class AlarmRingActivity : ComponentActivity() {
             InfiniteAlarmTheme {
                 AlarmRingScreen(
                     label = alarmLabel,
+                    isProcessingAction = isProcessingAction,
                     onDismiss = ::dismissAlarm,
                     onSnooze = ::snoozeAlarm
                 )
@@ -89,6 +91,7 @@ class AlarmRingActivity : ComponentActivity() {
         alarmLabel = intent?.getStringExtra(AlarmRingService.EXTRA_LABEL)
             ?.takeIf { it.isNotBlank() } ?: "Alarm"
         alarmIds = intent?.getLongArrayExtra(AlarmRingService.EXTRA_ALARM_IDS) ?: longArrayOf()
+        isProcessingAction = false
     }
 
     private fun configureLockScreenWindow() {
@@ -109,15 +112,19 @@ class AlarmRingActivity : ComponentActivity() {
     }
 
     private fun dismissAlarm() {
+        if (isProcessingAction) return
+        isProcessingAction = true
         startService(
             Intent(this, AlarmRingService::class.java).apply {
                 action = AlarmRingService.ACTION_DISMISS
+                putExtra(AlarmRingService.EXTRA_ALARM_IDS, alarmIds)
             }
         )
-        finish()
     }
 
     private fun snoozeAlarm() {
+        if (isProcessingAction) return
+        isProcessingAction = true
         startService(
             Intent(this, AlarmRingService::class.java).apply {
                 action = AlarmRingService.ACTION_SNOOZE
@@ -128,13 +135,13 @@ class AlarmRingActivity : ComponentActivity() {
                 )
             }
         )
-        finish()
     }
 }
 
 @Composable
 private fun AlarmRingScreen(
     label: String,
+    isProcessingAction: Boolean,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
 ) {
@@ -186,6 +193,7 @@ private fun AlarmRingScreen(
             ) {
                 Button(
                     onClick = onDismiss,
+                    enabled = !isProcessingAction,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp)
@@ -198,6 +206,7 @@ private fun AlarmRingScreen(
 
                 OutlinedButton(
                     onClick = onSnooze,
+                    enabled = !isProcessingAction,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
