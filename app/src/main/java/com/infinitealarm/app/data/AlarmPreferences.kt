@@ -16,9 +16,9 @@ data class UniversalSnoozeState(
     val vibrate: Boolean
 )
 
-class AlarmPreferences(context: Context) {
+class AlarmPreferences(storageContext: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val prefs = storageContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
@@ -78,7 +78,7 @@ class AlarmPreferences(context: Context) {
     }
 
     companion object {
-        private const val PREFS_NAME = "infinite_alarm_prefs"
+        internal const val PREFS_NAME = "infinite_alarm_prefs"
         private const val KEY_DEFAULT_RINGTONE_URI = "default_ringtone_uri"
         private const val KEY_SNOOZE_TRIGGER_MILLIS = "universal_snooze_trigger_millis"
         private const val KEY_SNOOZE_LABEL = "universal_snooze_label"

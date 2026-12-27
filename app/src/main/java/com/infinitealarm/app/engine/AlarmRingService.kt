@@ -20,7 +20,6 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.infinitealarm.app.InfiniteAlarmApp
 import com.infinitealarm.app.R
-import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.ui.AlarmRingActivity
 import com.infinitealarm.app.ui.formatTime
 import java.time.LocalTime
@@ -213,7 +212,8 @@ class AlarmRingService : Service() {
     private fun startAlarmAudio(ringtoneUriString: String?) {
         stopAudioOnly()
 
-        val defaultSavedUri = AlarmPreferences(this).defaultRingtoneUri
+        val defaultSavedUri = (applicationContext as InfiniteAlarmApp)
+            .container.alarmPreferences.defaultRingtoneUri
         val uriCandidates = listOfNotNull(
             ringtoneUriString?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
             defaultSavedUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },

@@ -18,7 +18,7 @@ abstract class AlarmDatabase : RoomDatabase() {
     abstract fun exceptDateDao(): ExceptDateDao
 
     companion object {
-        private const val DB_NAME = "infinite_alarm.db"
+        internal const val DB_NAME = "infinite_alarm.db"
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -26,9 +26,9 @@ abstract class AlarmDatabase : RoomDatabase() {
             }
         }
 
-        fun create(context: Context): AlarmDatabase =
+        fun create(storageContext: Context): AlarmDatabase =
             Room.databaseBuilder(
-                context.applicationContext,
+                storageContext,
                 AlarmDatabase::class.java,
                 DB_NAME
             )
