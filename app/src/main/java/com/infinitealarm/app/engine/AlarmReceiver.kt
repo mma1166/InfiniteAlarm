@@ -1,0 +1,154 @@
+package com.infinitealarm.app.engine
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
+import com.infinitealarm.app.InfiniteAlarmApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class AlarmReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val pendingResult = goAsync()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope.launch {
+            try {
+                when (action) {
+                    ACTION_ALARM_TRIGGER -> handleAlarmTrigger(context, intent)
+                    Intent.ACTION_BOOT_COMPLETED,
+                    Intent.ACTION_LOCKED_BOOT_COMPLETED,
+                    Intent.ACTION_TIME_CHANGED,
+                    Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_MY_PACKAGE_REPLACED,
+                    ACTION_SCHEDULE_EXACT_ALARM_CHANGED -> handleReschedule(context)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private suspend fun handleReschedule(context: Context) {
+        runCatching {
+            val app = context.applicationContext as InfiniteAlarmApp
+            app.container.alarmScheduler.scheduleNext()
+        }
+    }
+
+    private suspend fun handleAlarmTrigger(context: Context, intent: Intent) {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "InfiniteAlarm:AlarmReceiverWakeLock"
+        )
+        wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+
+        try {
+            val app = context.applicationContext as InfiniteAlarmApp
+            val container = app.container
+            val alarmDao = container.database.alarmDao()
+            val exceptDateDao = container.database.exceptDateDao()
+
+            val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, System.currentTimeMillis())
+            val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toList().orEmpty()
+
+            val triggerZdt = ZonedDateTime.ofInstant(
+                Instant.ofEpochMilli(triggerMillis),
+                ZoneId.systemDefault()
+            )
+
+            val enabledAlarms = alarmDao.getEnabledAlarms()
+            val allExceptDates = exceptDateDao.getAll()
+
+            val triggeredByIds = if (passedIds.isNotEmpty()) {
+                enabledAlarms.filter { it.id in passedIds }
+            } else {
+                emptyList()
+            }
+
+            val triggeredByMinute = enabledAlarms.filter { alarm ->
+                if (alarm.id in passedIds) return@filter false
+                val snooze = alarm.snoozeUntilMillis
+                if (snooze != null && snooze <= triggerMillis + 30_000L) {
+                    true
+                } else {
+                    val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+                    alarm.hour == triggerZdt.hour &&
+                        alarm.minute == triggerZdt.minute &&
+                        triggerZdt.toLocalDate() !in exceptDates &&
+                        (alarm.repeatDaysMask == 0 ||
+                            (alarm.repeatDaysMask and NextTriggerCalculator.dayOfWeekToBit(triggerZdt.dayOfWeek)) != 0)
+                }
+            }
+
+            val triggeredAlarms = (triggeredByIds + triggeredByMinute).distinctBy { it.id }
+
+            if (triggeredAlarms.isEmpty()) {
+                container.alarmScheduler.scheduleNext()
+                return
+            }
+
+            val idsToKeep = mutableListOf<Long>()
+            for (alarm in triggeredAlarms) {
+                if (alarm.repeatDaysMask == 0) {
+                    if (alarm.autoDeleteAfterRing) {
+                        alarmDao.deleteById(alarm.id)
+                        exceptDateDao.deleteForAlarm(alarm.id.toString())
+                    } else {
+                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                        idsToKeep.add(alarm.id)
+                    }
+                } else {
+                    if (alarm.snoozeUntilMillis != null) {
+                        alarmDao.update(alarm.copy(snoozeUntilMillis = null))
+                    }
+                    idsToKeep.add(alarm.id)
+                }
+            }
+
+            container.alarmScheduler.scheduleNext(ZonedDateTime.now().plusSeconds(1))
+
+            val combinedLabel = triggeredAlarms
+                .map { it.label.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" • ")
+                .ifEmpty { "Alarm" }
+
+            val shouldVibrate = triggeredAlarms.any { it.vibrate }
+            val ringtoneUri = triggeredAlarms.firstNotNullOfOrNull { it.ringtoneUri }
+
+            val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
+                action = AlarmRingService.ACTION_START
+                putExtra(AlarmRingService.EXTRA_ALARM_IDS, idsToKeep.toLongArray())
+                putExtra(AlarmRingService.EXTRA_LABEL, combinedLabel)
+                putExtra(AlarmRingService.EXTRA_VIBRATE, shouldVibrate)
+                putExtra(AlarmRingService.EXTRA_RINGTONE_URI, ringtoneUri)
+            }
+            ContextCompat.startForegroundService(context, serviceIntent)
+        } finally {
+            if (wakeLock.isHeld) {
+                wakeLock.release()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_ALARM_TRIGGER = "com.infinitealarm.app.action.ALARM_TRIGGER"
+        const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
+        const val EXTRA_ALARM_IDS = "extra_alarm_ids"
+        private const val ACTION_SCHEDULE_EXACT_ALARM_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+        private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
+    }
+}
