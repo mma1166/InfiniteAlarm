@@ -125,6 +125,7 @@ class AlarmRingService : Service() {
 
     private fun ensureNotificationChannel() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
 
         val channel = NotificationChannel(
@@ -185,14 +186,15 @@ class AlarmRingService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(label)
             .setContentText("Alarm is ringing • $currentTime")
+            .setContentIntent(fullScreenPendingIntent)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenPendingIntent, true)
-            .addAction(0, "Dismiss", dismissPendingIntent)
             .addAction(0, "Snooze (${DEFAULT_SNOOZE_MINUTES}m)", snoozePendingIntent)
+            .addAction(0, "Dismiss", dismissPendingIntent)
             .build()
     }
 
@@ -297,7 +299,8 @@ class AlarmRingService : Service() {
 
         const val DEFAULT_SNOOZE_MINUTES = 5
 
-        private const val CHANNEL_ID = "infinite_alarm_ring_channel"
+        private const val LEGACY_CHANNEL_ID = "infinite_alarm_ring_channel"
+        private const val CHANNEL_ID = "infinite_alarm_ring_v2"
         private const val NOTIFICATION_ID = 2001
         private const val REQUEST_CODE_FULL_SCREEN = 2002
         private const val REQUEST_CODE_DISMISS = 2003
