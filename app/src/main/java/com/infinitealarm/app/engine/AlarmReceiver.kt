@@ -246,24 +246,54 @@ class AlarmReceiver : BroadcastReceiver() {
     private suspend fun handleSkipUpcomingGroup(context: Context, intent: Intent) {
         val app = context.applicationContext as InfiniteAlarmApp
         val container = app.container
+        val alarmDao = container.database.alarmDao()
         val exceptDateDao = container.database.exceptDateDao()
 
         val groupName = intent.getStringExtra(EXTRA_GROUP_NAME)?.trim().orEmpty()
         val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, System.currentTimeMillis())
 
         if (groupName.isNotEmpty()) {
+            val zone = ZoneId.systemDefault()
+            val now = ZonedDateTime.now(zone)
             val triggerDate = ZonedDateTime.ofInstant(
                 Instant.ofEpochMilli(triggerMillis),
-                ZoneId.systemDefault()
+                zone
             ).toLocalDate()
-            exceptDateDao.insert(
-                ExceptDateEntity(
-                    dateEpochDay = triggerDate.toEpochDay(),
-                    reason = "Skipped group",
-                    scopeType = ExceptDateEntity.SCOPE_GROUP,
-                    scopeTarget = groupName
+
+            val groupAlarms = alarmDao.getEnabledAlarms()
+                .filter { it.groupName.trim() == groupName }
+            val allExceptDates = exceptDateDao.getAll()
+
+            val hasRepeatingInGroup = groupAlarms.any { it.repeatDaysMask != DayOfWeekMask.NONE }
+
+            for (alarm in groupAlarms) {
+                if (alarm.repeatDaysMask == DayOfWeekMask.NONE) {
+                    val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+                    val nextMillis = NextTriggerCalculator.calculateNextTriggerMillis(alarm, exceptDates, now)
+                    val nextDate = nextMillis?.let {
+                        ZonedDateTime.ofInstant(Instant.ofEpochMilli(it), zone).toLocalDate()
+                    }
+                    if (nextDate == triggerDate) {
+                        if (alarm.autoDeleteAfterRing) {
+                            alarmDao.deleteById(alarm.id)
+                            exceptDateDao.deleteForAlarm(alarm.id.toString())
+                        } else {
+                            alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                        }
+                    }
+                }
+            }
+
+            if (hasRepeatingInGroup) {
+                exceptDateDao.insert(
+                    ExceptDateEntity(
+                        dateEpochDay = triggerDate.toEpochDay(),
+                        reason = "Skipped group",
+                        scopeType = ExceptDateEntity.SCOPE_GROUP,
+                        scopeTarget = groupName
+                    )
                 )
-            )
+            }
         }
 
         container.alarmScheduler.cancelUpcomingNotification()
