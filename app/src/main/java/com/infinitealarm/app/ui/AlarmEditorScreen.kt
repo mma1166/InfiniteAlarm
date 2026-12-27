@@ -169,6 +169,7 @@ fun AlarmEditorScreen(
                             minute = selectedTime.minute,
                             label = normalizedLabel,
                             groupName = normalizedGroup,
+                            isEnabled = true,
                             repeatDaysMask = repeatDaysMask,
                             vibrate = vibrate,
                             ringtoneUri = ringtoneUri,
