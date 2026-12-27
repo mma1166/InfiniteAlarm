@@ -64,7 +64,7 @@ import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import com.infinitealarm.app.data.ExceptDateEntity
-import com.infinitealarm.app.engine.NextTriggerCalculator
+import com.infinitealarm.app.engine.DayOfWeekMask
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -75,13 +75,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val DAY_ITEMS = listOf(
-    "M" to NextTriggerCalculator.MONDAY,
-    "T" to NextTriggerCalculator.TUESDAY,
-    "W" to NextTriggerCalculator.WEDNESDAY,
-    "T" to NextTriggerCalculator.THURSDAY,
-    "F" to NextTriggerCalculator.FRIDAY,
-    "S" to NextTriggerCalculator.SATURDAY,
-    "S" to NextTriggerCalculator.SUNDAY
+    "M" to DayOfWeekMask.MON,
+    "T" to DayOfWeekMask.TUE,
+    "W" to DayOfWeekMask.WED,
+    "T" to DayOfWeekMask.THU,
+    "F" to DayOfWeekMask.FRI,
+    "S" to DayOfWeekMask.SAT,
+    "S" to DayOfWeekMask.SUN
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,7 +111,7 @@ fun AlarmEditorScreen(
     var selectedTime by remember { mutableStateOf(LocalTime.of(7, 0)) }
     var label by remember { mutableStateOf("") }
     var groupName by remember { mutableStateOf("General") }
-    var repeatDaysMask by remember { mutableIntStateOf(0) }
+    var repeatDaysMask by remember { mutableIntStateOf(DayOfWeekMask.NONE) }
     var vibrate by remember { mutableStateOf(true) }
     var ringtoneUri by remember(alarmId, alarmPreferences) {
         mutableStateOf(if (isEditMode) null else alarmPreferences.defaultRingtoneUri)
@@ -612,23 +612,23 @@ internal fun RepeatDaysSelector(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
-                selected = repeatDaysMask == 0,
-                onClick = { onMaskChange(0) },
+                selected = repeatDaysMask == DayOfWeekMask.NONE,
+                onClick = { onMaskChange(DayOfWeekMask.NONE) },
                 label = { Text("Once") }
             )
             FilterChip(
-                selected = repeatDaysMask == NextTriggerCalculator.WEEKDAYS_MASK,
-                onClick = { onMaskChange(NextTriggerCalculator.WEEKDAYS_MASK) },
+                selected = repeatDaysMask == DayOfWeekMask.WEEKDAYS,
+                onClick = { onMaskChange(DayOfWeekMask.WEEKDAYS) },
                 label = { Text("Weekdays") }
             )
             FilterChip(
-                selected = repeatDaysMask == NextTriggerCalculator.WEEKENDS_MASK,
-                onClick = { onMaskChange(NextTriggerCalculator.WEEKENDS_MASK) },
+                selected = repeatDaysMask == DayOfWeekMask.WEEKENDS,
+                onClick = { onMaskChange(DayOfWeekMask.WEEKENDS) },
                 label = { Text("Weekends") }
             )
             FilterChip(
-                selected = repeatDaysMask == NextTriggerCalculator.EVERY_DAY_MASK,
-                onClick = { onMaskChange(NextTriggerCalculator.EVERY_DAY_MASK) },
+                selected = repeatDaysMask == DayOfWeekMask.DAILY,
+                onClick = { onMaskChange(DayOfWeekMask.DAILY) },
                 label = { Text("Daily") }
             )
         }

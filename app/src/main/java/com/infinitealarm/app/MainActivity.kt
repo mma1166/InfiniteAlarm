@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
             appContainer.alarmScheduler.scheduleNext()
+            appContainer.alarmScheduler.rescheduleUniversalSnoozeIfActive()
         }
     }
 }

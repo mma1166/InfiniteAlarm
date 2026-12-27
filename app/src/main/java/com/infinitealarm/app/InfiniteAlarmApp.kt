@@ -30,16 +30,17 @@ class AppContainer(context: Context) {
         AlarmDatabase.create(appContext)
     }
 
+    val alarmPreferences: AlarmPreferences by lazy {
+        AlarmPreferences(appContext)
+    }
+
     val alarmScheduler: AlarmScheduler by lazy {
         AlarmScheduler(
             context = appContext,
             alarmDao = database.alarmDao(),
-            exceptDateDao = database.exceptDateDao()
+            exceptDateDao = database.exceptDateDao(),
+            alarmPreferences = alarmPreferences
         )
-    }
-
-    val alarmPreferences: AlarmPreferences by lazy {
-        AlarmPreferences(appContext)
     }
 
     val alarmRepository: AlarmRepository by lazy {

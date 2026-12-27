@@ -3,9 +3,12 @@ package com.infinitealarm.app.engine
 import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.data.ExceptDateEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -13,25 +16,46 @@ import java.time.ZonedDateTime
 
 class NextTriggerCalculatorTest {
 
-    private val zone = ZoneId.of("UTC")
+    private val utc = ZoneId.of("UTC")
 
-    private fun zdt(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int = 0): ZonedDateTime =
-        ZonedDateTime.of(LocalDate.of(year, month, day), LocalTime.of(hour, minute, second), zone)
+    private fun zdt(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        zone: ZoneId = utc
+    ): ZonedDateTime = ZonedDateTime.of(
+        LocalDate.of(year, month, day),
+        LocalTime.of(hour, minute, second),
+        zone
+    )
 
     @Test
-    fun oneTimeAlarm_laterToday_schedulesToday() {
-        val now = zdt(2026, 12, 21, 8, 0)
-        val alarm = AlarmEntity(id = 1, hour = 9, minute = 30, repeatDaysMask = 0)
-
-        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
-
-        assertEquals(zdt(2026, 12, 21, 9, 30).toInstant().toEpochMilli(), trigger)
+    fun dayOfWeekMask_noneNeverMatchesAnyDay() {
+        DayOfWeek.entries.forEach { day ->
+            assertFalse(DayOfWeekMask.matches(DayOfWeekMask.NONE, day))
+        }
+        assertEquals(31, DayOfWeekMask.WEEKDAYS)
+        assertEquals(96, DayOfWeekMask.WEEKENDS)
+        assertEquals(127, DayOfWeekMask.DAILY)
     }
 
     @Test
-    fun oneTimeAlarm_alreadyPassedToday_schedulesTomorrow() {
+    fun oneTime_futureToday_schedulesTodayAtExactMinuteBoundary() {
+        val now = zdt(2026, 12, 21, 8, 0, second = 45)
+        val alarm = AlarmEntity(id = 1, hour = 9, minute = 30, repeatDaysMask = DayOfWeekMask.NONE)
+
+        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
+
+        assertEquals(zdt(2026, 12, 21, 9, 30, second = 0).toInstant().toEpochMilli(), trigger)
+    }
+
+    @Test
+    fun oneTime_pastToday_schedulesTomorrow() {
         val now = zdt(2026, 12, 21, 10, 0)
-        val alarm = AlarmEntity(id = 1, hour = 9, minute = 30, repeatDaysMask = 0)
+        val alarm = AlarmEntity(id = 1, hour = 9, minute = 30, repeatDaysMask = DayOfWeekMask.NONE)
 
         val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
 
@@ -39,85 +63,37 @@ class NextTriggerCalculatorTest {
     }
 
     @Test
-    fun repeatingMonToFri_fridayAfterAlarm_skipsWeekendToMonday() {
-        // 2026-12-18 is Friday
-        val now = zdt(2026, 12, 18, 9, 0)
-        val alarm = AlarmEntity(
-            id = 2,
-            hour = 7,
-            minute = 30,
-            repeatDaysMask = NextTriggerCalculator.WEEKDAYS_MASK
+    fun oneTime_skipsSingleAndMultipleConsecutiveExceptDates() {
+        val now = zdt(2026, 12, 24, 7, 0)
+        val alarm = AlarmEntity(id = 1, hour = 8, minute = 0, repeatDaysMask = DayOfWeekMask.NONE)
+
+        val singleSkip = setOf(LocalDate.of(2026, 12, 24))
+        assertEquals(
+            zdt(2026, 12, 25, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, singleSkip, now)
         )
 
-        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
-
-        // Next Monday is 2026-12-21
-        assertEquals(zdt(2026, 12, 21, 7, 30).toInstant().toEpochMilli(), trigger)
+        val consecutiveSkips = setOf(
+            LocalDate.of(2026, 12, 24),
+            LocalDate.of(2026, 12, 25),
+            LocalDate.of(2026, 12, 26),
+            LocalDate.of(2026, 12, 27)
+        )
+        assertEquals(
+            zdt(2026, 12, 28, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, consecutiveSkips, now)
+        )
     }
 
     @Test
-    fun repeatingMonToFri_skipsGlobalExceptDate_fridayDec25ToMondayDec28() {
-        // 2026-12-24 is Thursday, 2026-12-25 is Friday (Christmas), 2026-12-28 is Monday
-        val now = zdt(2026, 12, 24, 10, 0)
-        val alarm = AlarmEntity(
-            id = 3,
-            hour = 8,
-            minute = 0,
-            repeatDaysMask = NextTriggerCalculator.WEEKDAYS_MASK
-        )
-        val exceptDates = listOf(
-            ExceptDateEntity(
-                dateEpochDay = LocalDate.of(2026, 12, 25).toEpochDay(),
-                reason = "Christmas",
-                scopeType = ExceptDateEntity.SCOPE_GLOBAL,
-                scopeTarget = null
-            )
-        )
-
-        val batch = NextTriggerCalculator.findEarliestNextTrigger(listOf(alarm), exceptDates, now)
-
-        assertNotNull(batch)
-        assertEquals(zdt(2026, 12, 28, 8, 0).toInstant().toEpochMilli(), batch!!.triggerMillis)
-        assertEquals(listOf(3L), batch.alarmIds)
-    }
-
-    @Test
-    fun overnightMidnightRollover_schedulesNextDayEarlyMorning() {
-        val now = zdt(2026, 12, 31, 23, 55)
-        val alarm = AlarmEntity(id = 4, hour = 0, minute = 10, repeatDaysMask = 0)
-
-        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
-
-        assertEquals(zdt(2027, 1, 1, 0, 10).toInstant().toEpochMilli(), trigger)
-    }
-
-    @Test
-    fun snoozeOverride_futureSnoozeOverridesRegularSchedule() {
+    fun oneTime_ignoresLegacySnoozeUntilMillisField() {
         val now = zdt(2026, 12, 21, 8, 0)
-        val snoozeMillis = zdt(2026, 12, 21, 8, 10).toInstant().toEpochMilli()
         val alarm = AlarmEntity(
-            id = 5,
-            hour = 7,
-            minute = 0,
-            repeatDaysMask = NextTriggerCalculator.WEEKDAYS_MASK,
-            snoozeUntilMillis = snoozeMillis
-        )
-
-        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
-
-        assertEquals(snoozeMillis, trigger)
-    }
-
-    @Test
-    fun snoozeOverride_expiredSnoozeFallsBackToRegularSchedule() {
-        val now = zdt(2026, 12, 21, 8, 0)
-        val expiredSnoozeMillis = zdt(2026, 12, 21, 7, 50).toInstant().toEpochMilli()
-        val alarm = AlarmEntity(
-            id = 6,
+            id = 1,
             hour = 9,
             minute = 0,
-            repeatDaysMask = 0,
-            snoozeUntilMillis = expiredSnoozeMillis
+            repeatDaysMask = DayOfWeekMask.NONE,
+            snoozeUntilMillis = zdt(2026, 12, 21, 8, 5).toInstant().toEpochMilli()
         )
 
         val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
@@ -126,43 +102,149 @@ class NextTriggerCalculatorTest {
     }
 
     @Test
-    fun snoozeOverride_oneTimeAlarmStillEnabled_computesSnoozeUntilMillis() {
-        val now = zdt(2026, 12, 21, 8, 0)
-        val snoozeMillis = zdt(2026, 12, 21, 8, 5).toInstant().toEpochMilli()
-        val alarm = AlarmEntity(
-            id = 8,
-            hour = 8,
-            minute = 0,
-            isEnabled = true,
-            repeatDaysMask = 0,
-            snoozeUntilMillis = snoozeMillis
+    fun weekdays_saturdayAndSundayAdvanceToMonday() {
+        val alarm = AlarmEntity(id = 2, hour = 7, minute = 30, repeatDaysMask = DayOfWeekMask.WEEKDAYS)
+        val expectedMonday = zdt(2026, 12, 21, 7, 30).toInstant().toEpochMilli()
+
+        // 2026-12-19 is Saturday, 2026-12-20 is Sunday
+        assertEquals(
+            expectedMonday,
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), zdt(2026, 12, 19, 6, 0))
         )
-
-        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
-        val batch = NextTriggerCalculator.findEarliestNextTrigger(listOf(alarm), emptySet<ExceptDateEntity>().toList(), now)
-
-        assertEquals(snoozeMillis, trigger)
-        assertNotNull(batch)
-        assertEquals(snoozeMillis, batch!!.triggerMillis)
-        assertEquals(listOf(8L), batch.alarmIds)
+        assertEquals(
+            expectedMonday,
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), zdt(2026, 12, 20, 6, 0))
+        )
     }
 
     @Test
-    fun disabledAlarm_returnsNull() {
-        val now = zdt(2026, 12, 21, 8, 0)
-        val alarm = AlarmEntity(id = 7, hour = 9, minute = 0, isEnabled = false)
+    fun weekdays_friday2359WithMidnightAlarm_advancesToMonday() {
+        // 2026-12-18 is Friday, 2026-12-21 is Monday
+        val now = zdt(2026, 12, 18, 23, 59)
+        val alarm = AlarmEntity(id = 3, hour = 0, minute = 0, repeatDaysMask = DayOfWeekMask.WEEKDAYS)
 
         val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), now)
+
+        assertEquals(zdt(2026, 12, 21, 0, 0).toInstant().toEpochMilli(), trigger)
+    }
+
+    @Test
+    fun weekdays_mondayExcluded_advancesToTuesday_andMultipleConsecutiveExcludedToNextValidWeekday() {
+        // 2026-12-20 is Sunday, 2026-12-21 is Monday
+        val now = zdt(2026, 12, 20, 12, 0)
+        val alarm = AlarmEntity(id = 4, hour = 8, minute = 0, repeatDaysMask = DayOfWeekMask.WEEKDAYS)
+
+        val mondayExcluded = setOf(LocalDate.of(2026, 12, 21))
+        assertEquals(
+            zdt(2026, 12, 22, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, mondayExcluded, now)
+        )
+
+        val monToWedExcluded = setOf(
+            LocalDate.of(2026, 12, 21),
+            LocalDate.of(2026, 12, 22),
+            LocalDate.of(2026, 12, 23)
+        )
+        assertEquals(
+            zdt(2026, 12, 24, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, monToWedExcluded, now)
+        )
+    }
+
+    @Test
+    fun weekdays_allWeekdaysExcludedWithinLookahead_returnsNull() {
+        val now = zdt(2026, 12, 21, 7, 0)
+        val alarm = AlarmEntity(id = 5, hour = 8, minute = 0, repeatDaysMask = DayOfWeekMask.WEEKDAYS)
+        val allDates = (0L..366L).map { now.toLocalDate().plusDays(it) }.toSet()
+
+        val trigger = NextTriggerCalculator.calculateNextTriggerMillis(alarm, allDates, now)
 
         assertNull(trigger)
     }
 
     @Test
-    fun findEarliestNextTrigger_groupsSimultaneousAlarmsAndRespectsGroupScope() {
+    fun weekends_wednesdayToSaturday_saturdayAfterTimeToSunday_sundayAfterTimeToNextSaturday() {
+        val alarm = AlarmEntity(id = 6, hour = 9, minute = 0, repeatDaysMask = DayOfWeekMask.WEEKENDS)
+
+        // 2026-12-23 is Wednesday -> 2026-12-26 Saturday
+        assertEquals(
+            zdt(2026, 12, 26, 9, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), zdt(2026, 12, 23, 10, 0))
+        )
+
+        // 2026-12-26 Saturday 10:00 -> 2026-12-27 Sunday 09:00
+        assertEquals(
+            zdt(2026, 12, 27, 9, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), zdt(2026, 12, 26, 10, 0))
+        )
+
+        // 2026-12-27 Sunday 10:00 -> 2027-01-02 Saturday 09:00
+        assertEquals(
+            zdt(2027, 1, 2, 9, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), zdt(2026, 12, 27, 10, 0))
+        )
+    }
+
+    @Test
+    fun dailyAndCustomMonWedFri_triggerPlus1msAdvancesFiredAlarmWithoutSkippingBackToBackMinute() {
+        // 2026-12-21 is Monday
+        val monday0800 = zdt(2026, 12, 21, 8, 0)
+        val monday0800Millis = monday0800.toInstant().toEpochMilli()
+        val afterFireZdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(monday0800Millis + 1L), utc)
+
+        val daily0800 = AlarmEntity(id = 10, hour = 8, minute = 0, repeatDaysMask = DayOfWeekMask.DAILY)
+        val daily0801 = AlarmEntity(id = 11, hour = 8, minute = 1, repeatDaysMask = DayOfWeekMask.DAILY)
+
+        // Fired 08:00 advances to Tuesday 08:00
+        assertEquals(
+            zdt(2026, 12, 22, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(daily0800, emptySet(), afterFireZdt)
+        )
+        // Back-to-back 08:01 is NOT skipped; it is the earliest next trigger at Monday 08:01
+        val batch = NextTriggerCalculator.findEarliestNextTrigger(
+            alarms = listOf(daily0800, daily0801),
+            allExceptDates = emptyList(),
+            now = afterFireZdt
+        )
+        assertNotNull(batch)
+        assertEquals(zdt(2026, 12, 21, 8, 1).toInstant().toEpochMilli(), batch!!.triggerMillis)
+        assertEquals(listOf(11L), batch.alarmIds)
+
+        // Custom Mon/Wed/Fri at 08:00 fired on Monday -> advances to Wednesday 2026-12-23 08:00
+        val mwfMask = DayOfWeekMask.MON or DayOfWeekMask.WED or DayOfWeekMask.FRI
+        val mwfAlarm = AlarmEntity(id = 12, hour = 8, minute = 0, repeatDaysMask = mwfMask)
+        assertEquals(
+            zdt(2026, 12, 23, 8, 0).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(mwfAlarm, emptySet(), afterFireZdt)
+        )
+    }
+
+    @Test
+    fun timezoneChange_computesLocalWallClockInNewZone() {
+        val alarm = AlarmEntity(id = 20, hour = 8, minute = 0, repeatDaysMask = DayOfWeekMask.DAILY)
+        val dhakaZone = ZoneId.of("Asia/Dhaka") // UTC+6
+        val nyZone = ZoneId.of("America/New_York") // UTC-5 in Dec
+
+        val dhakaNow = zdt(2026, 12, 21, 7, 0, zone = dhakaZone)
+        val nyNow = zdt(2026, 12, 21, 7, 0, zone = nyZone)
+
+        assertEquals(
+            zdt(2026, 12, 21, 8, 0, zone = dhakaZone).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), dhakaNow)
+        )
+        assertEquals(
+            zdt(2026, 12, 21, 8, 0, zone = nyZone).toInstant().toEpochMilli(),
+            NextTriggerCalculator.calculateNextTriggerMillis(alarm, emptySet(), nyNow)
+        )
+    }
+
+    @Test
+    fun simultaneousExactTimestampAlarms_collectedTogetherRespectingGroupExceptDate() {
         val now = zdt(2026, 12, 21, 7, 0)
-        val alarm1 = AlarmEntity(id = 10, hour = 8, minute = 0, groupName = "Office")
-        val alarm2 = AlarmEntity(id = 11, hour = 8, minute = 0, groupName = "Personal")
-        val alarm3 = AlarmEntity(id = 12, hour = 8, minute = 0, groupName = "Personal")
+        val alarm1 = AlarmEntity(id = 30, hour = 8, minute = 0, groupName = "Office", repeatDaysMask = DayOfWeekMask.DAILY)
+        val alarm2 = AlarmEntity(id = 31, hour = 8, minute = 0, groupName = "Personal", repeatDaysMask = DayOfWeekMask.NONE)
+        val alarm3 = AlarmEntity(id = 32, hour = 8, minute = 0, groupName = "Personal", repeatDaysMask = DayOfWeekMask.WEEKDAYS)
+        val disabled = AlarmEntity(id = 33, hour = 8, minute = 0, isEnabled = false, repeatDaysMask = DayOfWeekMask.DAILY)
 
         val exceptDates = listOf(
             ExceptDateEntity(
@@ -174,13 +256,13 @@ class NextTriggerCalculatorTest {
         )
 
         val batch = NextTriggerCalculator.findEarliestNextTrigger(
-            alarms = listOf(alarm1, alarm2, alarm3),
+            alarms = listOf(alarm1, alarm2, alarm3, disabled),
             allExceptDates = exceptDates,
             now = now
         )
 
         assertNotNull(batch)
         assertEquals(zdt(2026, 12, 21, 8, 0).toInstant().toEpochMilli(), batch!!.triggerMillis)
-        assertEquals(listOf(11L, 12L), batch.alarmIds)
+        assertEquals(listOf(31L, 32L), batch.alarmIds)
     }
 }

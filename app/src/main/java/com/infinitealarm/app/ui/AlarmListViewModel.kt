@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.infinitealarm.app.data.AlarmEntity
+import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
 import com.infinitealarm.app.engine.NextTriggerCalculator
 import kotlinx.coroutines.delay
@@ -28,11 +29,13 @@ data class AlarmListUiState(
     val selectedIds: Set<Long> = emptySet(),
     val nextTriggerMillis: Long? = null,
     val nextTriggerLabels: List<String> = emptyList(),
+    val isNextTriggerSnooze: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis()
 )
 
 class AlarmListViewModel(
-    private val repository: AlarmRepository
+    private val repository: AlarmRepository,
+    private val alarmPreferences: AlarmPreferences
 ) : ViewModel() {
 
     private val selectedGroupFlow = MutableStateFlow<String?>(null)
@@ -72,8 +75,9 @@ class AlarmListViewModel(
         repository.observeAllAlarms(),
         repository.observeDistinctGroups(),
         repository.observeAllExceptDates(),
+        alarmPreferences.observeUniversalSnooze(),
         filterSelectionFlow
-    ) { allAlarms, groups, allExceptDates, state ->
+    ) { allAlarms, groups, allExceptDates, universalSnooze, state ->
         allAlarmsCache.value = allAlarms
 
         val activeGroup = state.selectedGroup?.takeIf { it in groups }
@@ -87,12 +91,14 @@ class AlarmListViewModel(
         val validSelectedIds = state.selectedIds.intersect(validAlarmIds)
 
         val now = ZonedDateTime.now()
+        val nowMillis = now.toInstant().toEpochMilli()
         val nextBatch = NextTriggerCalculator.findEarliestNextTrigger(
             alarms = allAlarms,
             allExceptDates = allExceptDates,
             now = now
         )
-        val nextLabels = if (nextBatch != null) {
+        val regularTriggerMillis = nextBatch?.triggerMillis
+        val regularLabels = if (nextBatch != null) {
             val alarmMap = allAlarms.associateBy { it.id }
             nextBatch.alarmIds.mapNotNull { id ->
                 val alarm = alarmMap[id] ?: return@mapNotNull null
@@ -102,6 +108,13 @@ class AlarmListViewModel(
             emptyList()
         }
 
+        val activeSnooze = universalSnooze?.takeIf { it.triggerMillis > nowMillis }
+        val isSnoozeNext = activeSnooze != null &&
+            (regularTriggerMillis == null || activeSnooze.triggerMillis <= regularTriggerMillis)
+
+        val effectiveNextMillis = if (isSnoozeNext) activeSnooze!!.triggerMillis else regularTriggerMillis
+        val effectiveNextLabels = if (isSnoozeNext) listOf(activeSnooze!!.label) else regularLabels
+
         AlarmListUiState(
             alarms = filteredAlarms,
             totalAlarmCount = allAlarms.size,
@@ -110,8 +123,9 @@ class AlarmListViewModel(
             selectedGroup = activeGroup,
             isSelectionMode = state.isSelectionMode,
             selectedIds = validSelectedIds,
-            nextTriggerMillis = nextBatch?.triggerMillis,
-            nextTriggerLabels = nextLabels,
+            nextTriggerMillis = effectiveNextMillis,
+            nextTriggerLabels = effectiveNextLabels,
+            isNextTriggerSnooze = isSnoozeNext,
             nowMillis = state.nowMillis
         )
     }.stateIn(
@@ -197,12 +211,15 @@ class AlarmListViewModel(
     }
 
     companion object {
-        fun provideFactory(repository: AlarmRepository): ViewModelProvider.Factory =
+        fun provideFactory(
+            repository: AlarmRepository,
+            alarmPreferences: AlarmPreferences
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     if (modelClass.isAssignableFrom(AlarmListViewModel::class.java)) {
-                        return AlarmListViewModel(repository) as T
+                        return AlarmListViewModel(repository, alarmPreferences) as T
                     }
                     throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                 }

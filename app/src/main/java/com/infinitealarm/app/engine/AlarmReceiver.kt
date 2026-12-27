@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.abs
 
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -39,6 +40,7 @@ class AlarmReceiver : BroadcastReceiver() {
         runCatching {
             val app = context.applicationContext as InfiniteAlarmApp
             app.container.alarmScheduler.scheduleNext()
+            app.container.alarmScheduler.rescheduleUniversalSnoozeIfActive()
         }
     }
 
@@ -53,89 +55,112 @@ class AlarmReceiver : BroadcastReceiver() {
         try {
             val app = context.applicationContext as InfiniteAlarmApp
             val container = app.container
+
+            if (intent.getBooleanExtra(EXTRA_IS_SNOOZE, false)) {
+                val savedSnooze = container.alarmPreferences.getUniversalSnooze()
+                container.alarmPreferences.clearUniversalSnooze()
+
+                val label = savedSnooze?.label?.takeIf { it.isNotBlank() }
+                    ?: intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() }
+                    ?: "Alarm"
+                val ringtoneUri = savedSnooze?.ringtoneUri
+                    ?: intent.getStringExtra(EXTRA_RINGTONE_URI)
+                val vibrate = savedSnooze?.vibrate
+                    ?: intent.getBooleanExtra(EXTRA_VIBRATE, true)
+
+                startRingService(
+                    context = context,
+                    label = label,
+                    vibrate = vibrate,
+                    ringtoneUri = ringtoneUri
+                )
+                return
+            }
+
             val alarmDao = container.database.alarmDao()
             val exceptDateDao = container.database.exceptDateDao()
 
             val nowMillis = System.currentTimeMillis()
             val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, nowMillis)
-            val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toList().orEmpty()
+
+            if (nowMillis - triggerMillis > STALE_TRIGGER_THRESHOLD_MS) {
+                container.alarmScheduler.scheduleNext(nowOverride = nowMillis + 1L)
+                return
+            }
 
             val triggerZdt = ZonedDateTime.ofInstant(
                 Instant.ofEpochMilli(triggerMillis),
                 ZoneId.systemDefault()
             )
-            val nowZdt = ZonedDateTime.ofInstant(
-                Instant.ofEpochMilli(nowMillis),
-                ZoneId.systemDefault()
-            )
+            val triggerDate = triggerZdt.toLocalDate()
 
             val enabledAlarms = alarmDao.getEnabledAlarms()
             val allExceptDates = exceptDateDao.getAll()
+            val passedIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.toSet().orEmpty()
 
-            val triggeredByIds = if (passedIds.isNotEmpty()) {
+            val candidateAlarms = if (passedIds.isNotEmpty()) {
                 enabledAlarms.filter { it.id in passedIds }
             } else {
-                emptyList()
-            }
-
-            val triggeredByWindowOrMinute = enabledAlarms.filter { alarm ->
-                if (alarm.id in passedIds) return@filter false
-                val snooze = alarm.snoozeUntilMillis
-                val matchesSnoozeWindow = snooze != null &&
-                    snooze <= nowMillis + SNOOZE_WINDOW_FUTURE_MS &&
-                    snooze >= nowMillis - SNOOZE_WINDOW_PAST_MS
-
-                if (matchesSnoozeWindow) {
-                    true
-                } else {
+                val fallbackNow = ZonedDateTime.ofInstant(
+                    Instant.ofEpochMilli(nowMillis - FALLBACK_WINDOW_MS),
+                    ZoneId.systemDefault()
+                )
+                enabledAlarms.filter { alarm ->
                     val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
-                    val matchesTriggerTime = alarm.hour == triggerZdt.hour &&
-                        alarm.minute == triggerZdt.minute &&
-                        triggerZdt.toLocalDate() !in exceptDates &&
-                        (alarm.repeatDaysMask == 0 ||
-                            (alarm.repeatDaysMask and NextTriggerCalculator.dayOfWeekToBit(triggerZdt.dayOfWeek)) != 0)
-                    val matchesNowTime = alarm.hour == nowZdt.hour &&
-                        alarm.minute == nowZdt.minute &&
-                        nowZdt.toLocalDate() !in exceptDates &&
-                        (alarm.repeatDaysMask == 0 ||
-                            (alarm.repeatDaysMask and NextTriggerCalculator.dayOfWeekToBit(nowZdt.dayOfWeek)) != 0)
-                    matchesTriggerTime || matchesNowTime
+                    val computed = NextTriggerCalculator.calculateNextTriggerMillis(alarm, exceptDates, fallbackNow)
+                    computed != null && abs(computed - nowMillis) <= FALLBACK_WINDOW_MS
                 }
             }
 
-            val triggeredAlarms = (triggeredByIds + triggeredByWindowOrMinute).distinctBy { it.id }
+            val validAlarms = candidateAlarms.filter { alarm ->
+                if (!alarm.isEnabled) return@filter false
+                val exceptDates = NextTriggerCalculator.resolveExceptDatesForAlarm(alarm, allExceptDates)
+                if (triggerDate in exceptDates) return@filter false
+                if (alarm.repeatDaysMask != DayOfWeekMask.NONE &&
+                    !DayOfWeekMask.matches(alarm.repeatDaysMask, triggerDate.dayOfWeek)
+                ) {
+                    return@filter false
+                }
+                true
+            }
 
-            if (triggeredAlarms.isEmpty()) {
-                container.alarmScheduler.scheduleNext()
+            if (validAlarms.isEmpty()) {
+                container.alarmScheduler.scheduleNext(
+                    nowOverride = maxOf(System.currentTimeMillis(), triggerMillis) + 1L
+                )
                 return
             }
 
-            val snoozedIds = triggeredAlarms.filter { it.snoozeUntilMillis != null }.map { it.id }
-            if (snoozedIds.isNotEmpty()) {
-                alarmDao.updateSnoozeByIds(snoozedIds, null)
+            for (alarm in validAlarms) {
+                if (alarm.repeatDaysMask == DayOfWeekMask.NONE) {
+                    if (alarm.autoDeleteAfterRing) {
+                        alarmDao.deleteById(alarm.id)
+                        exceptDateDao.deleteForAlarm(alarm.id.toString())
+                    } else {
+                        alarmDao.update(alarm.copy(isEnabled = false, snoozeUntilMillis = null))
+                    }
+                }
             }
 
-            container.alarmScheduler.scheduleNext(ZonedDateTime.now().plusSeconds(1))
-
-            val activeIds = triggeredAlarms.map { it.id }.toLongArray()
-            val combinedLabel = triggeredAlarms
+            val combinedLabel = validAlarms
                 .map { it.label.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .joinToString(" • ")
                 .ifEmpty { "Alarm" }
+            val shouldVibrate = validAlarms.any { it.vibrate }
+            val ringtoneUri = validAlarms.firstNotNullOfOrNull { it.ringtoneUri }
 
-            val shouldVibrate = triggeredAlarms.any { it.vibrate }
-            val ringtoneUri = triggeredAlarms.firstNotNullOfOrNull { it.ringtoneUri }
+            startRingService(
+                context = context,
+                label = combinedLabel,
+                vibrate = shouldVibrate,
+                ringtoneUri = ringtoneUri
+            )
 
-            val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
-                action = AlarmRingService.ACTION_START
-                putExtra(AlarmRingService.EXTRA_ALARM_IDS, activeIds)
-                putExtra(AlarmRingService.EXTRA_LABEL, combinedLabel)
-                putExtra(AlarmRingService.EXTRA_VIBRATE, shouldVibrate)
-                putExtra(AlarmRingService.EXTRA_RINGTONE_URI, ringtoneUri)
-            }
-            ContextCompat.startForegroundService(context, serviceIntent)
+            container.alarmScheduler.scheduleNext(
+                nowOverride = maxOf(System.currentTimeMillis(), triggerMillis) + 1L
+            )
         } finally {
             if (wakeLock.isHeld) {
                 wakeLock.release()
@@ -143,14 +168,34 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun startRingService(
+        context: Context,
+        label: String,
+        vibrate: Boolean,
+        ringtoneUri: String?
+    ) {
+        val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
+            action = AlarmRingService.ACTION_START
+            putExtra(AlarmRingService.EXTRA_LABEL, label)
+            putExtra(AlarmRingService.EXTRA_VIBRATE, vibrate)
+            putExtra(AlarmRingService.EXTRA_RINGTONE_URI, ringtoneUri)
+        }
+        ContextCompat.startForegroundService(context, serviceIntent)
+    }
+
     companion object {
         const val ACTION_ALARM_TRIGGER = "com.infinitealarm.app.action.ALARM_TRIGGER"
         const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
         const val EXTRA_ALARM_IDS = "extra_alarm_ids"
+        const val EXTRA_IS_SNOOZE = "extra_is_snooze"
+        const val EXTRA_LABEL = "extra_label"
+        const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
+        const val EXTRA_VIBRATE = "extra_vibrate"
+
         private const val ACTION_SCHEDULE_EXACT_ALARM_CHANGED =
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
         private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
-        private const val SNOOZE_WINDOW_FUTURE_MS = 60_000L
-        private const val SNOOZE_WINDOW_PAST_MS = 5 * 60_000L
+        private const val STALE_TRIGGER_THRESHOLD_MS = 10 * 60_000L
+        private const val FALLBACK_WINDOW_MS = 60_000L
     }
 }

@@ -67,7 +67,10 @@ fun InfiniteAlarmNavHost(
     val showBottomBar = currentDestination?.route in TOP_LEVEL_ROUTES
 
     val alarmListViewModel: AlarmListViewModel = viewModel(
-        factory = AlarmListViewModel.provideFactory(appContainer.alarmRepository)
+        factory = AlarmListViewModel.provideFactory(
+            repository = appContainer.alarmRepository,
+            alarmPreferences = appContainer.alarmPreferences
+        )
     )
 
     val navigateToTopLevel: (String) -> Unit = { route ->

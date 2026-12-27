@@ -64,7 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.infinitealarm.app.data.AlarmEntity
-import com.infinitealarm.app.engine.NextTriggerCalculator
+import com.infinitealarm.app.engine.DayOfWeekMask
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -235,6 +235,7 @@ fun AlarmListScreen(
             NextAlarmCountdownBanner(
                 nextTriggerMillis = uiState.nextTriggerMillis,
                 nextTriggerLabels = uiState.nextTriggerLabels,
+                isNextTriggerSnooze = uiState.isNextTriggerSnooze,
                 nowMillis = uiState.nowMillis,
                 is24Hour = is24Hour,
                 modifier = Modifier
@@ -290,7 +291,6 @@ fun AlarmListScreen(
                             alarm = alarm,
                             isSelectionMode = uiState.isSelectionMode,
                             isSelected = isSelected,
-                            nowMillis = uiState.nowMillis,
                             is24Hour = is24Hour,
                             onClick = {
                                 if (uiState.isSelectionMode) {
@@ -393,6 +393,7 @@ private fun MissingPermissionsWarningBanner(
 private fun NextAlarmCountdownBanner(
     nextTriggerMillis: Long?,
     nextTriggerLabels: List<String>,
+    isNextTriggerSnooze: Boolean,
     nowMillis: Long,
     is24Hour: Boolean,
     modifier: Modifier = Modifier
@@ -429,8 +430,9 @@ private fun NextAlarmCountdownBanner(
                 if (nextTriggerMillis != null) {
                     val countdown = formatCountdown(nextTriggerMillis - nowMillis)
                     val formattedTarget = formatTriggerDateTime(nextTriggerMillis, is24Hour)
+                    val snoozeTag = if (isNextTriggerSnooze) " (Snoozed)" else ""
                     Text(
-                        text = "Next alarm in $countdown",
+                        text = "Next alarm in $countdown$snoozeTag",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -471,7 +473,6 @@ private fun AlarmItemCard(
     alarm: AlarmEntity,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    nowMillis: Long,
     is24Hour: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -539,10 +540,6 @@ private fun AlarmItemCard(
                 val metaParts = buildList {
                     add(formatRepeatDays(alarm.repeatDaysMask))
                     if (alarm.autoDeleteAfterRing) add("Auto-delete")
-                    val snoozeUntil = alarm.snoozeUntilMillis
-                    if (snoozeUntil != null && snoozeUntil > nowMillis) {
-                        add("Snoozed until ${formatTriggerTimeOnly(snoozeUntil, is24Hour)}")
-                    }
                 }
                 Text(
                     text = metaParts.joinToString(" • "),
@@ -668,18 +665,18 @@ private fun EmptyAlarmsState(
 }
 
 internal fun formatRepeatDays(mask: Int): String = when (mask) {
-    0 -> "One-time"
-    NextTriggerCalculator.EVERY_DAY_MASK -> "Every day"
-    NextTriggerCalculator.WEEKDAYS_MASK -> "Weekdays"
-    NextTriggerCalculator.WEEKENDS_MASK -> "Weekends"
+    DayOfWeekMask.NONE -> "One-time"
+    DayOfWeekMask.DAILY -> "Every day"
+    DayOfWeekMask.WEEKDAYS -> "Weekdays"
+    DayOfWeekMask.WEEKENDS -> "Weekends"
     else -> buildList {
-        if ((mask and NextTriggerCalculator.MONDAY) != 0) add("Mon")
-        if ((mask and NextTriggerCalculator.TUESDAY) != 0) add("Tue")
-        if ((mask and NextTriggerCalculator.WEDNESDAY) != 0) add("Wed")
-        if ((mask and NextTriggerCalculator.THURSDAY) != 0) add("Thu")
-        if ((mask and NextTriggerCalculator.FRIDAY) != 0) add("Fri")
-        if ((mask and NextTriggerCalculator.SATURDAY) != 0) add("Sat")
-        if ((mask and NextTriggerCalculator.SUNDAY) != 0) add("Sun")
+        if ((mask and DayOfWeekMask.MON) != 0) add("Mon")
+        if ((mask and DayOfWeekMask.TUE) != 0) add("Tue")
+        if ((mask and DayOfWeekMask.WED) != 0) add("Wed")
+        if ((mask and DayOfWeekMask.THU) != 0) add("Thu")
+        if ((mask and DayOfWeekMask.FRI) != 0) add("Fri")
+        if ((mask and DayOfWeekMask.SAT) != 0) add("Sat")
+        if ((mask and DayOfWeekMask.SUN) != 0) add("Sun")
     }.joinToString(", ")
 }
 

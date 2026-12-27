@@ -23,32 +23,31 @@ import com.infinitealarm.app.R
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.ui.AlarmRingActivity
 import com.infinitealarm.app.ui.formatTime
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalTime
 
 class AlarmRingService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
-    private var activeAlarmIds: LongArray = longArrayOf()
+    private var activeLabel: String = "Alarm"
+    private var activeRingtoneUri: String? = null
+    private var activeVibrate: Boolean = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val incomingIds = intent.getLongArrayExtra(EXTRA_ALARM_IDS) ?: longArrayOf()
-                activeAlarmIds = (activeAlarmIds.toList() + incomingIds.toList())
-                    .distinct()
-                    .toLongArray()
-                val label = intent.getStringExtra(EXTRA_LABEL) ?: "Alarm"
-                val shouldVibrate = intent.getBooleanExtra(EXTRA_VIBRATE, true)
-                val ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI)
+                activeLabel = intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() } ?: "Alarm"
+                activeVibrate = intent.getBooleanExtra(EXTRA_VIBRATE, true)
+                activeRingtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI)?.takeIf { it.isNotBlank() }
 
                 ensureNotificationChannel()
-                val notification = buildAlarmNotification(label, activeAlarmIds)
+                val notification = buildAlarmNotification(
+                    label = activeLabel,
+                    ringtoneUri = activeRingtoneUri,
+                    vibrate = activeVibrate
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -59,60 +58,51 @@ class AlarmRingService : Service() {
                     startForeground(NOTIFICATION_ID, notification)
                 }
 
-                startAlarmAudio(ringtoneUri)
-                if (shouldVibrate) {
+                startAlarmAudio(activeRingtoneUri)
+                if (activeVibrate) {
                     startVibration()
                 }
-                launchRingActivity(label, activeAlarmIds)
+                launchRingActivity(
+                    label = activeLabel,
+                    ringtoneUri = activeRingtoneUri,
+                    vibrate = activeVibrate
+                )
             }
 
             ACTION_DISMISS -> {
-                val ids = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.takeIf { it.isNotEmpty() }
-                    ?: activeAlarmIds
                 stopPlaybackAndVibration()
-
                 val app = applicationContext as InfiniteAlarmApp
-                app.container.appScope.launch {
-                    try {
-                        if (ids.isNotEmpty()) {
-                            app.container.alarmRepository.dismissAlarms(ids.toList())
-                        }
-                    } finally {
-                        withContext(Dispatchers.Main) {
-                            activeAlarmIds = longArrayOf()
-                            notifyActivityStopped()
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
-                        }
-                    }
-                }
+                app.container.alarmScheduler.cancelUniversalSnooze()
+                notifyActivityStopped()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
 
             ACTION_SNOOZE -> {
-                val snoozeMinutes = intent.getIntExtra(EXTRA_SNOOZE_MINUTES, DEFAULT_SNOOZE_MINUTES)
-                val ids = intent.getLongArrayExtra(EXTRA_ALARM_IDS)?.takeIf { it.isNotEmpty() }
-                    ?: activeAlarmIds
-                stopPlaybackAndVibration()
-
-                val snoozeUntilMillis = System.currentTimeMillis() + snoozeMinutes * 60_000L
-                val app = applicationContext as InfiniteAlarmApp
-                app.container.appScope.launch {
-                    try {
-                        if (ids.isNotEmpty()) {
-                            app.container.alarmRepository.snoozeAlarms(
-                                ids = ids.toList(),
-                                snoozeUntilMillis = snoozeUntilMillis
-                            )
-                        }
-                    } finally {
-                        withContext(Dispatchers.Main) {
-                            activeAlarmIds = longArrayOf()
-                            notifyActivityStopped()
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
-                        }
-                    }
+                val label = intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() } ?: activeLabel
+                val ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI)?.takeIf { it.isNotBlank() }
+                    ?: activeRingtoneUri
+                val vibrate = if (intent.hasExtra(EXTRA_VIBRATE)) {
+                    intent.getBooleanExtra(EXTRA_VIBRATE, true)
+                } else {
+                    activeVibrate
                 }
+                val snoozeMinutes = intent.getIntExtra(
+                    EXTRA_SNOOZE_MINUTES,
+                    AlarmScheduler.DEFAULT_SNOOZE_MINUTES
+                )
+
+                stopPlaybackAndVibration()
+                val app = applicationContext as InfiniteAlarmApp
+                app.container.alarmScheduler.scheduleUniversalSnooze(
+                    label = label,
+                    ringtoneUri = ringtoneUri,
+                    vibrate = vibrate,
+                    snoozeMinutes = snoozeMinutes
+                )
+                notifyActivityStopped()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
         return START_NOT_STICKY
@@ -142,13 +132,18 @@ class AlarmRingService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildAlarmNotification(label: String, alarmIds: LongArray): Notification {
+    private fun buildAlarmNotification(
+        label: String,
+        ringtoneUri: String?,
+        vibrate: Boolean
+    ): Notification {
         val fullScreenIntent = Intent(this, AlarmRingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_NO_USER_ACTION or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_LABEL, label)
-            putExtra(EXTRA_ALARM_IDS, alarmIds)
+            putExtra(EXTRA_RINGTONE_URI, ringtoneUri)
+            putExtra(EXTRA_VIBRATE, vibrate)
         }
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,
@@ -159,7 +154,6 @@ class AlarmRingService : Service() {
 
         val dismissIntent = Intent(this, AlarmRingService::class.java).apply {
             action = ACTION_DISMISS
-            putExtra(EXTRA_ALARM_IDS, alarmIds)
         }
         val dismissPendingIntent = PendingIntent.getService(
             this,
@@ -170,8 +164,10 @@ class AlarmRingService : Service() {
 
         val snoozeIntent = Intent(this, AlarmRingService::class.java).apply {
             action = ACTION_SNOOZE
-            putExtra(EXTRA_ALARM_IDS, alarmIds)
-            putExtra(EXTRA_SNOOZE_MINUTES, DEFAULT_SNOOZE_MINUTES)
+            putExtra(EXTRA_LABEL, label)
+            putExtra(EXTRA_RINGTONE_URI, ringtoneUri)
+            putExtra(EXTRA_VIBRATE, vibrate)
+            putExtra(EXTRA_SNOOZE_MINUTES, AlarmScheduler.DEFAULT_SNOOZE_MINUTES)
         }
         val snoozePendingIntent = PendingIntent.getService(
             this,
@@ -193,18 +189,23 @@ class AlarmRingService : Service() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenPendingIntent, true)
-            .addAction(0, "Snooze (${DEFAULT_SNOOZE_MINUTES}m)", snoozePendingIntent)
+            .addAction(0, "Snooze (${AlarmScheduler.DEFAULT_SNOOZE_MINUTES}m)", snoozePendingIntent)
             .addAction(0, "Dismiss", dismissPendingIntent)
             .build()
     }
 
-    private fun launchRingActivity(label: String, alarmIds: LongArray) {
+    private fun launchRingActivity(
+        label: String,
+        ringtoneUri: String?,
+        vibrate: Boolean
+    ) {
         val activityIntent = Intent(this, AlarmRingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_NO_USER_ACTION or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_LABEL, label)
-            putExtra(EXTRA_ALARM_IDS, alarmIds)
+            putExtra(EXTRA_RINGTONE_URI, ringtoneUri)
+            putExtra(EXTRA_VIBRATE, vibrate)
         }
         runCatching {
             startActivity(activityIntent)
@@ -291,13 +292,12 @@ class AlarmRingService : Service() {
         const val ACTION_SNOOZE = "com.infinitealarm.app.action.RING_SNOOZE"
         const val ACTION_ALARM_STOPPED = "com.infinitealarm.app.action.RING_STOPPED"
 
-        const val EXTRA_ALARM_IDS = "extra_alarm_ids"
         const val EXTRA_LABEL = "extra_label"
         const val EXTRA_VIBRATE = "extra_vibrate"
         const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
         const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
 
-        const val DEFAULT_SNOOZE_MINUTES = 5
+        const val DEFAULT_SNOOZE_MINUTES = AlarmScheduler.DEFAULT_SNOOZE_MINUTES
 
         private const val LEGACY_CHANNEL_ID = "infinite_alarm_ring_channel"
         private const val CHANNEL_ID = "infinite_alarm_ring_v2"

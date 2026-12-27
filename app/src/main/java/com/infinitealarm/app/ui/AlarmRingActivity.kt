@@ -43,7 +43,8 @@ import java.time.LocalTime
 class AlarmRingActivity : ComponentActivity() {
 
     private var alarmLabel by mutableStateOf("Alarm")
-    private var alarmIds: LongArray = longArrayOf()
+    private var alarmRingtoneUri: String? = null
+    private var alarmVibrate: Boolean = true
     private var isProcessingAction by mutableStateOf(false)
 
     private val stopReceiver = object : BroadcastReceiver() {
@@ -90,7 +91,8 @@ class AlarmRingActivity : ComponentActivity() {
     private fun readIntentExtras(intent: Intent?) {
         alarmLabel = intent?.getStringExtra(AlarmRingService.EXTRA_LABEL)
             ?.takeIf { it.isNotBlank() } ?: "Alarm"
-        alarmIds = intent?.getLongArrayExtra(AlarmRingService.EXTRA_ALARM_IDS) ?: longArrayOf()
+        alarmRingtoneUri = intent?.getStringExtra(AlarmRingService.EXTRA_RINGTONE_URI)
+        alarmVibrate = intent?.getBooleanExtra(AlarmRingService.EXTRA_VIBRATE, true) ?: true
         isProcessingAction = false
     }
 
@@ -117,9 +119,9 @@ class AlarmRingActivity : ComponentActivity() {
         startService(
             Intent(this, AlarmRingService::class.java).apply {
                 action = AlarmRingService.ACTION_DISMISS
-                putExtra(AlarmRingService.EXTRA_ALARM_IDS, alarmIds)
             }
         )
+        finish()
     }
 
     private fun snoozeAlarm() {
@@ -128,13 +130,16 @@ class AlarmRingActivity : ComponentActivity() {
         startService(
             Intent(this, AlarmRingService::class.java).apply {
                 action = AlarmRingService.ACTION_SNOOZE
-                putExtra(AlarmRingService.EXTRA_ALARM_IDS, alarmIds)
+                putExtra(AlarmRingService.EXTRA_LABEL, alarmLabel)
+                putExtra(AlarmRingService.EXTRA_RINGTONE_URI, alarmRingtoneUri)
+                putExtra(AlarmRingService.EXTRA_VIBRATE, alarmVibrate)
                 putExtra(
                     AlarmRingService.EXTRA_SNOOZE_MINUTES,
                     AlarmRingService.DEFAULT_SNOOZE_MINUTES
                 )
             }
         )
+        finish()
     }
 }
 

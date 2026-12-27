@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.infinitealarm.app.data.AlarmEntity
 import com.infinitealarm.app.data.AlarmPreferences
 import com.infinitealarm.app.data.AlarmRepository
+import com.infinitealarm.app.engine.DayOfWeekMask
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 
@@ -107,7 +108,7 @@ fun BulkGeneratorSheet(
     var customIntervalText by remember { mutableStateOf("") }
     var groupName by remember { mutableStateOf("General") }
     var label by remember { mutableStateOf("") }
-    var repeatDaysMask by remember { mutableIntStateOf(0) }
+    var repeatDaysMask by remember { mutableIntStateOf(DayOfWeekMask.NONE) }
     var ringtoneUri by remember(alarmPreferences) { mutableStateOf(alarmPreferences.defaultRingtoneUri) }
     var vibrate by remember { mutableStateOf(true) }
     var autoDeleteAfterRing by remember { mutableStateOf(false) }
