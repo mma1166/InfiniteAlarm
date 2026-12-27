@@ -71,8 +71,6 @@ class AlarmRingService : Service() {
 
             ACTION_DISMISS -> {
                 stopPlaybackAndVibration()
-                val app = applicationContext as InfiniteAlarmApp
-                app.container.alarmScheduler.cancelUniversalSnooze()
                 notifyActivityStopped()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
