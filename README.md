@@ -40,10 +40,11 @@ InfiniteAlarm stores an unlimited number of alarms in a local Room database and 
 - Fast holiday entry with **Save & Add Another** and one-tap **Clear Past** cleanup.
 - Automatically skips consecutive excluded dates (up to 366 days ahead).
 
-### Ringing, Audio & Universal Snooze
+### Ringing, Audio, Snooze & Pre-Alarm Notifications
 - Full-screen lock-screen ringing activity (`AlarmRingActivity`) and high-priority heads-up alarm notification with **Snooze (5 min)** and **Dismiss** actions.
 - Simultaneous alarms firing at the same minute are grouped and displayed together.
-- **Universal 5-Minute Snooze** runs in an independent `AlarmManager` slot so snoozing never interferes with the regular alarm schedule.
+- **Universal 5-Minute Snooze** runs in an independent `AlarmManager` slot with a live silent countdown notification (chronometer + one-tap **Dismiss**) that survives process death and reboots.
+- **Silent 30-Minute Upcoming Alarm Notification** alerts you before the next scheduled alarm with one-tap **Skip** (adds a per-alarm skip date for repeating alarms or disables one-time alarms) and **Skip Group Today** (adds a group skip date) actions.
 - Configurable default alarm ringtone plus per-alarm and bulk-generation ringtone selection, using `AudioAttributes.USAGE_ALARM` playback and optional vibration.
 - Respects the Android system 12-hour (`AM/PM`) vs. 24-hour clock format across all screens, time pickers, and notifications.
 
@@ -63,7 +64,7 @@ InfiniteAlarm stores an unlimited number of alarms in a local Room database and 
 
 InfiniteAlarm uses a single-activity Jetpack Compose architecture with Room as the single source of truth and manual dependency injection via `AppContainer` in `InfiniteAlarmApp` (no Hilt/Dagger overhead).
 
-### Two-Slot Scheduling Engine
+### Three-Slot Scheduling Engine
 
 Android limits each app to 500 concurrent `AlarmManager` alarms, and Samsung's stock Clock app caps users at 100 alarms. InfiniteAlarm avoids both limits by never registering all alarms with the OS:
 
@@ -74,8 +75,12 @@ Android limits each app to 500 concurrent `AlarmManager` alarms, and Samsung's s
    - If no enabled alarms remain, Slot 1 is canceled and the status bar alarm icon clears.
 
 2. **Slot 2 — Universal Snooze (`SNOOZE_REQUEST_CODE = 1002`)**
-   - Tapping **Snooze** persists the snooze target (`now + 5 min`, label, ringtone URI, vibration flag) in `SharedPreferences` (`AlarmPreferences`) and registers Slot 2 with `AlarmManager.setAlarmClock(...)`.
-   - Keeping snooze in its own slot keeps `NextTriggerCalculator` pure calendar math and ensures snoozes survive process death and device reboots.
+   - Tapping **Snooze** persists the snooze target (`now + 5 min`, label, ringtone URI, vibration flag) in `SharedPreferences` (`AlarmPreferences`), registers Slot 2 with `AlarmManager.setAlarmClock(...)`, and posts a live silent chronometer countdown notification with a **Dismiss** action.
+   - Keeping snooze in its own slot keeps `NextTriggerCalculator` pure calendar math and ensures snoozes and their countdown notification survive process death and device reboots.
+
+3. **Slot 3 — 30-Minute Upcoming Alert (`UPCOMING_REQUEST_CODE = 1003`)**
+   - Scheduled 30 minutes before Slot 1 using `AlarmManager.setExactAndAllowWhileIdle(...)` (never `setAlarmClock`, so the status bar icon always reflects the actual alarm time).
+   - Posts a silent notification with **Skip** and **Skip Group Today** actions that write the corresponding `ExceptDateEntity` (or disable one-time alarms) and immediately re-run `scheduleNext()`.
 
 ### Database Schema
 
@@ -120,7 +125,7 @@ app/src/
 │   │   ├── engine/
 │   │   │   ├── DayOfWeekMask.kt         # Bitmask constants & DayOfWeek helpers
 │   │   │   ├── NextTriggerCalculator.kt # Pure Kotlin next-trigger calculation
-│   │   │   ├── AlarmScheduler.kt        # Two-slot AlarmManager scheduler
+│   │   │   ├── AlarmScheduler.kt        # Three-slot AlarmManager scheduler
 │   │   │   ├── AlarmReceiver.kt         # Alarm fire, boot, time/timezone receiver
 │   │   │   └── AlarmRingService.kt      # Foreground service (audio, vibration, notif)
 │   │   └── ui/
@@ -139,7 +144,9 @@ app/src/
 │       └── mipmap-anydpi/               # Adaptive launcher icon definitions
 └── test/java/com/infinitealarm/app/
     ├── engine/NextTriggerCalculatorTest.kt
-    └── ui/BulkGeneratorTest.kt
+    └── ui/
+        ├── BulkGeneratorTest.kt
+        └── CountdownFormatTest.kt
 ```
 
 ---
